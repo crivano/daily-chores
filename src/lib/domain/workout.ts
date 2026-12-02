@@ -3,8 +3,9 @@
  *
  * Regras:
  * - um checkbox por exercício (ExerciseLog único por exercício+dia);
- * - o log guarda um SNAPSHOT dos valores do dia; ajustar valores no dia
- *   atualiza também o plano do exercício (vale para os próximos treinos);
+ * - o log guarda um SNAPSHOT dos valores do dia; ajustar valores de um
+ *   exercício MARCADO corrige só esse snapshot, e de um NÃO marcado altera o
+ *   plano do exercício (vale para os próximos treinos) — em qualquer dia;
  * - marcar o ÚLTIMO exercício ativo conclui a tarefa (estado automático,
  *   completedAt = doneAt do último); desmarcar um exercício de uma série que
  *   estava completa desfaz essa conclusão automática. Estados escolhidos à mão
@@ -315,7 +316,7 @@ export function describePlanEdit(diffs: string[]): string {
   return `Editado no cadastro: ${diffs.join("; ")}`;
 }
 
-/** Descrição textual de um ajuste feito durante o dia (hoje atualiza o plano). */
+/** Descrição textual de um ajuste feito na tela do dia (não marcado atualiza o plano). */
 export function describeDayValueAdjustment(diffs: string[], localDate: string, updatedPlan: boolean): string {
   const prefix = updatedPlan
     ? `Ajuste no treino de ${localDate} (plano atualizado)`

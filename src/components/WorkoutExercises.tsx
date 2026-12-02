@@ -13,21 +13,21 @@ export interface ExerciseMutation {
 
 interface Props {
   workout: DayWorkoutDTO;
-  /** Hoje: ajustes de valores passam a valer para os próximos treinos. */
-  today: boolean;
   /** Aplica a mudança; false = falhou (rollback já feito pelo pai). */
   onMutate: (exerciseId: string, m: ExerciseMutation) => Promise<boolean>;
 }
 
 /**
  * Lista de exercícios de uma série no dia: um checkbox por exercício + editor
- * inline dos valores executados (séries, repetições, tempo, carga).
+ * inline dos valores (séries, repetições, tempo, carga). O lápis está sempre
+ * visível; o destino do ajuste depende do checkbox: NÃO marcado ⇒ altera o
+ * plano (próximos treinos); marcado ⇒ corrige só o registro deste dia.
  */
-export function WorkoutExercises({ workout, today, onMutate }: Props) {
+export function WorkoutExercises({ workout, onMutate }: Props) {
   return (
     <ul className="flex flex-col gap-1.5 px-1 pb-1 pt-2">
       {workout.exercises.map((e) => (
-        <ExerciseItem key={e.exerciseId} exercise={e} today={today} onMutate={onMutate} />
+        <ExerciseItem key={e.exerciseId} exercise={e} onMutate={onMutate} />
       ))}
     </ul>
   );
@@ -35,11 +35,9 @@ export function WorkoutExercises({ workout, today, onMutate }: Props) {
 
 function ExerciseItem({
   exercise: e,
-  today,
   onMutate,
 }: {
   exercise: DayExerciseDTO;
-  today: boolean;
   onMutate: Props["onMutate"];
 }) {
   const [editing, setEditing] = useState(false);
@@ -125,13 +123,13 @@ function ExerciseItem({
             {e.doneAtLabel}
           </span>
         )}
-        {/* Dia passado sem registro: não há o que corrigir (o plano só muda hoje). */}
-        {!e.archived && (today || e.done) && (
+        {/* Arquivado só aparece se registrado no dia — aí só há o registro a corrigir. */}
+        {(!e.archived || e.done) && (
           <button
             type="button"
             onClick={() => (editing ? setEditing(false) : openEditor())}
-            title="Ajustar valores"
-            aria-label={`Ajustar valores de ${e.name}`}
+            title={e.done ? "Corrigir valores deste dia" : "Editar plano do exercício"}
+            aria-label={e.done ? `Corrigir valores de ${e.name} neste dia` : `Editar plano de ${e.name}`}
             aria-expanded={editing}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-zinc-400 transition hover:bg-zinc-200/70 active:scale-[0.98] dark:text-zinc-500 dark:hover:bg-zinc-700"
           >
@@ -180,7 +178,7 @@ function ExerciseItem({
           </div>
           <div className="mt-2 flex items-center gap-2">
             <p className="flex-1 text-[11px] text-zinc-500 dark:text-zinc-400">
-              {today ? "Vale para os próximos treinos." : "Corrige só o registro deste dia."}
+              {e.done ? "Corrige só o registro deste dia." : "Altera o plano — vale para os próximos treinos."}
             </p>
             <button
               type="button"

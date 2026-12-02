@@ -259,9 +259,10 @@ export type ExerciseLogResult =
 
 /**
  * Marca/desmarca um exercício no dia (`done`) e/ou ajusta seus valores
- * (`values`, patch parcial). Valores ajustados em HOJE viram o novo plano do
- * exercício (valem para os próximos treinos); em dias passados só corrigem o
- * registro daquele dia. Depois aplica o efeito na Completion da série.
+ * (`values`, patch parcial). Em qualquer dia: se o exercício fica MARCADO, os
+ * valores corrigem só o registro daquele dia (snapshot); se fica desmarcado,
+ * viram o novo plano do exercício (valem para os próximos treinos). Depois
+ * aplica o efeito na Completion da série.
  */
 export async function setExerciseLog(args: {
   userId: string;
@@ -307,8 +308,10 @@ export async function setExerciseLog(args: {
   const existingLog = logsBefore.find((l) => l.exerciseId === exerciseId) ?? null;
 
   const plan = valuesOf(exercise);
-  const planChanged = localDate === todayD && valuesDiffer(plan, patch);
   const done = args.done ?? existingLog != null;
+  // Destino do ajuste (em qualquer dia): exercício marcado ⇒ só o registro do
+  // dia (snapshot); não marcado ⇒ o plano (vale para os próximos treinos).
+  const planChanged = !done && valuesDiffer(plan, patch);
 
   let changeSummary: string | null = null;
   if (planChanged) {

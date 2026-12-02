@@ -5,8 +5,8 @@ import { setExerciseLog } from "@/lib/exercises";
 /**
  * POST {exerciseId, date?, done?, values?} — marca/desmarca um exercício da
  * série no dia e/ou ajusta seus valores (sets, reps, durationSec, load,
- * loadUnit; patch parcial). Ajustes feitos HOJE passam a valer para os
- * próximos treinos. Marcar o último exercício conclui a tarefa; desmarcar
+ * loadUnit; patch parcial). Exercício marcado ⇒ corrige só o registro do
+ * dia; não marcado ⇒ altera o plano (próximos treinos), em qualquer dia. Marcar o último exercício conclui a tarefa; desmarcar
  * desfaz essa conclusão automática. Responde {ok, day} como /api/completions.
  */
 export async function POST(req: Request) {

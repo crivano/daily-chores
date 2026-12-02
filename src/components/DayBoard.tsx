@@ -772,7 +772,6 @@ export function DayBoard({ userId }: { userId: string }) {
                 onSetState={(status) => mutateState(t.taskId, status)}
                 onSetTime={(time) => mutateTime(t.taskId, time)}
                 onMutateExercise={(exerciseId, m) => mutateExercise(t.taskId, exerciseId, m)}
-                today={day.today}
               />
             ))}
           </ul>
@@ -790,7 +789,6 @@ export function DayBoard({ userId }: { userId: string }) {
                     onSetState={(status) => mutateState(t.taskId, status)}
                     onSetTime={(time) => mutateTime(t.taskId, time)}
                     onMutateExercise={(exerciseId, m) => mutateExercise(t.taskId, exerciseId, m)}
-                    today={day.today}
                   />
                 ))}
               </ul>

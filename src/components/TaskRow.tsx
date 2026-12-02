@@ -16,8 +16,6 @@ interface Props {
   onSetTime: (hhmm: string) => Promise<boolean>;
   /** Séries: marca/ajusta um exercício; false = falhou. */
   onMutateExercise?: (exerciseId: string, m: ExerciseMutation) => Promise<boolean>;
-  /** O dia exibido é hoje (ajustes de exercício viram o novo plano). */
-  today?: boolean;
 }
 
 /** Ícone do estado (28px) — círculo, check, proibido ou humor. */
@@ -78,7 +76,7 @@ function StateIcon({ state }: { state: TaskState }) {
  * largura fixa e fica sempre à esquerda, os horários ficam alinhados no fim
  * das linhas.
  */
-export function TaskRow({ task, onSetState, onSetTime, onMutateExercise, today = true }: Props) {
+export function TaskRow({ task, onSetState, onSetTime, onMutateExercise }: Props) {
   const [error, setError] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -305,7 +303,7 @@ export function TaskRow({ task, onSetState, onSetTime, onMutateExercise, today =
       </div>
       {workout && open && onMutateExercise && (
         <div className="px-3 pb-3">
-          <WorkoutExercises workout={workout} today={today} onMutate={onMutateExercise} />
+          <WorkoutExercises workout={workout} onMutate={onMutateExercise} />
         </div>
       )}
       {mealPlan && open && (
