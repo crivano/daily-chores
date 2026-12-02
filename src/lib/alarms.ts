@@ -7,7 +7,7 @@
  */
 import { CloudTasksClient } from "@google-cloud/tasks";
 import type { AlarmKind } from "./domain/schedule";
-import { appUrl, cloudTasksConfigured } from "./env";
+import { alarmSaEmail, appUrl, cloudTasksConfigured, tasksAudience } from "./env";
 
 export interface AlarmJob {
   name: string; // alarm-{taskId}-{localDate}-{epochMs}
@@ -78,11 +78,11 @@ export async function enqueueAlarm(job: AlarmJob): Promise<void> {
   const body = JSON.stringify({ taskId: job.taskId, localDate: job.localDate, kind: job.kind });
 
   if (cloudTasksConfigured()) {
-    const project = process.env.GCP_PROJECT_ID!;
-    const location = process.env.GCP_LOCATION!;
+    const project = process.env.GCP_PROJECT_ID!.trim();
+    const location = process.env.GCP_LOCATION!.trim();
     const parent = getClient().queuePath(project, location, QUEUE_NAME);
     const url = `${appUrl()}/api/internal/alarm`;
-    const saEmail = process.env.ALARM_SA_EMAIL;
+    const saEmail = alarmSaEmail();
     try {
       await getClient().createTask({
         parent,
@@ -98,7 +98,7 @@ export async function enqueueAlarm(job: AlarmJob): Promise<void> {
               ? {
                   oidcToken: {
                     serviceAccountEmail: saEmail,
-                    audience: process.env.CLOUD_TASKS_AUDIENCE ?? appUrl(),
+                    audience: tasksAudience(),
                   },
                 }
               : {}),
@@ -120,8 +120,8 @@ export async function enqueueAlarm(job: AlarmJob): Promise<void> {
 /** Remove um alarme da fila (Cloud Tasks ou fila local). Tolerante a NOT_FOUND. */
 export async function deleteAlarm(name: string): Promise<void> {
   if (cloudTasksConfigured()) {
-    const project = process.env.GCP_PROJECT_ID!;
-    const location = process.env.GCP_LOCATION!;
+    const project = process.env.GCP_PROJECT_ID!.trim();
+    const location = process.env.GCP_LOCATION!.trim();
     const fullName = getClient().taskPath(project, location, QUEUE_NAME, name);
     try {
       await getClient().deleteTask({ name: fullName });

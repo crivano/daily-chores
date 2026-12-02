@@ -45,8 +45,8 @@ PROJECT=seu-projeto
 REGION=us-central1
 APP_URL=https://daily-chores-xxxx.run.app   # atualize após o 1º deploy
 
-# 1) Pré-requisito legado das filas HTTP + fila de alarmes
-gcloud app create --region=us-central
+# 1) APIs + fila de alarmes (sem a API ativada, todo sync falha com PERMISSION_DENIED e NENHUM alarme é agendado)
+gcloud services enable run.googleapis.com cloudtasks.googleapis.com cloudscheduler.googleapis.com iamcredentials.googleapis.com secretmanager.googleapis.com
 gcloud tasks queues create alarms --location=$REGION
 
 # 2) Service accounts
