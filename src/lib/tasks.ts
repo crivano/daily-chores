@@ -6,11 +6,13 @@
  * - âncora deve ter o MESMO scheduleType e o MESMO conjunto de dias (v1),
  *   verificado transitivamente em toda a cadeia;
  * - allowedStates: estados marcáveis (sem "NONE"); ARRAY vazio = sem restrição;
- * - kind: "SIMPLE" | "WORKOUT" | "MEAL" (exercícios validados em
+ * - kind: "SIMPLE" | "WORKOUT" | "MEAL" | "MEDICATION" — fora SIMPLE, allowedStates
+ *   é a lista fixa do tipo (KIND_FIXED_STATES; input ignorado) (exercícios validados em
  *   domain/workout.ts; cardápio validado em domain/meal.ts).
  */
 import type { Task } from "@/generated/prisma/client";
 import { COMPLETION_STATUSES, isTaskState } from "./domain/states";
+import { fixedStatesOf } from "./domain/taskKind";
 import { isTaskKind, type TaskKind } from "./domain/workout";
 import { prisma } from "./prisma";
 
@@ -80,7 +82,7 @@ export async function validateTaskInput(
   } else if (isTaskKind(input.kind)) {
     kind = input.kind;
   } else {
-    return bad(400, "Tipo de tarefa inválido (use SIMPLE, WORKOUT ou MEAL).");
+    return bad(400, "Tipo de tarefa inválido (use SIMPLE, WORKOUT, MEAL ou MEDICATION).");
   }
 
   const rawType = typeof input.scheduleType === "string" ? input.scheduleType : undefined;
@@ -179,6 +181,10 @@ export async function validateTaskInput(
   } else {
     return bad(400, "allowedStates deve ser um array de estados.");
   }
+  // Tipos com estados amarrados (remédio, treino, refeição): o usuário não
+  // escolhe — grava a lista fixa do tipo, ignorando o que veio no input.
+  const fixedStates = fixedStatesOf(kind);
+  if (fixedStates) allowedStates = [...fixedStates];
 
   // ---------- regras de âncora ----------
   if (anchorId && time == null && offsetMinutes == null) {

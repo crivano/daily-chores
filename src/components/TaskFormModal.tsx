@@ -6,7 +6,7 @@ import type { TaskDTO } from "@/lib/dto";
 import { validateMealPlan } from "@/lib/domain/meal";
 import type { TaskState } from "@/lib/domain/states";
 import { WEEKDAY_LABELS, formatOffset, gapMinutes } from "@/lib/format";
-import type { TaskKind } from "@/lib/domain/taskKind";
+import { KIND_FIXED_STATES, TASK_KINDS, TASK_KIND_LABELS, type TaskKind } from "@/lib/domain/taskKind";
 import {
   ExerciseListEditor,
   draftFromDTO,
@@ -64,10 +64,14 @@ export function TaskFormModal({ task, tasks, onClose }: Props) {
   // "Feito" (o clássico check); tarefa sem restrição salva (null/legado) abre
   // com todos. O servidor grava [] = sem restrição; aqui sempre enviamos o
   // conjunto visível (mínimo 1 — "não marcado" não é configurável).
+  // Só tarefas SIMPLE escolhem; os outros tipos têm estados fixos
+  // (KIND_FIXED_STATES) — o DTO já traz a lista fixa, então uma tarefa de outro
+  // tipo convertida para SIMPLE começa com os estados que tinha.
   const [allowedStates, setAllowedStates] = useState<TaskState[]>(
     task ? (task.allowedStates ?? [...STATUS_ORDER]) : ["DONE"],
   );
   const [kind, setKind] = useState<TaskKind>(task?.kind ?? "SIMPLE");
+  const fixedStates = KIND_FIXED_STATES[kind];
   const [exercises, setExercises] = useState<ExerciseDraft[]>(() =>
     task?.exercises.length ? task.exercises.map(draftFromDTO) : [emptyDraft()],
   );
@@ -121,7 +125,7 @@ export function TaskFormModal({ task, tasks, onClose }: Props) {
     if (!hasTime && anchorId && (!offsetMinutes || Number(offsetMinutes) < 0)) {
       return setError("Informe o offset em minutos (≥ 0).");
     }
-    if (allowedStates.length === 0) {
+    if (!fixedStates && allowedStates.length === 0) {
       return setError("Selecione pelo menos um estado de marcação.");
     }
     if (kind === "WORKOUT") {
@@ -146,7 +150,7 @@ export function TaskFormModal({ task, tasks, onClose }: Props) {
       time: hasTime ? time : null,
       anchorTaskId: anchorId || null,
       offsetMinutes: !hasTime && anchorId ? Number(offsetMinutes) : null,
-      allowedStates,
+      ...(fixedStates ? {} : { allowedStates }),
     };
 
     setSaving(true);
@@ -208,14 +212,8 @@ export function TaskFormModal({ task, tasks, onClose }: Props) {
 
             <div>
               <span className={label}>Tipo</span>
-              <div className="grid grid-cols-3 gap-2">
-                {(
-                  [
-                    ["SIMPLE", "Simples"],
-                    ["WORKOUT", "Treino"],
-                    ["MEAL", "Refeição"],
-                  ] as const
-                ).map(([value, text]) => (
+              <div className="grid grid-cols-4 gap-2">
+                {TASK_KINDS.map((value) => (
                   <button
                     key={value}
                     type="button"
@@ -227,7 +225,7 @@ export function TaskFormModal({ task, tasks, onClose }: Props) {
                         : "bg-white text-zinc-600 shadow-sm dark:bg-zinc-800 dark:text-zinc-300"
                     }`}
                   >
-                    {text}
+                    {TASK_KIND_LABELS[value]}
                   </button>
                 ))}
               </div>
@@ -395,32 +393,56 @@ export function TaskFormModal({ task, tasks, onClose }: Props) {
 
             <div>
               <span className={label}>Estados permitidos</span>
-              <div className="flex flex-wrap gap-1.5">
-                {STATUS_ORDER.map((state) => {
-                  const selected = allowedStates.includes(state);
-                  const c = STATUS_COLORS[state];
-                  return (
-                    <button
-                      key={state}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => toggleAllowed(state)}
-                      className={`flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition ${
-                        selected
-                          ? "bg-indigo-600 text-white"
-                          : "bg-white text-zinc-600 shadow-sm dark:bg-zinc-800 dark:text-zinc-300"
-                      }`}
-                    >
-                      <span aria-hidden className="text-sm leading-none">{c.glyph}</span>
-                      {c.label}
-                    </button>
-                  );
-                })}
-              </div>
-              <p className="mt-1.5 text-xs text-zinc-500 dark:text-zinc-400">
-                Quais estados esta tarefa pode receber ao ser tocada. O estado &quot;não
-                marcado&quot; está sempre disponível.
-              </p>
+              {fixedStates ? (
+                <>
+                  <div className="flex flex-wrap gap-1.5">
+                    {STATUS_ORDER.filter((s) => fixedStates.includes(s)).map((state) => {
+                      const c = STATUS_COLORS[state];
+                      return (
+                        <span
+                          key={state}
+                          className="flex h-9 items-center gap-1.5 rounded-xl bg-zinc-200/70 px-3 text-xs font-semibold text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300"
+                        >
+                          <span aria-hidden className="text-sm leading-none">{c.glyph}</span>
+                          {c.label}
+                        </span>
+                      );
+                    })}
+                  </div>
+                  <p className="mt-1.5 text-xs text-zinc-500 dark:text-zinc-400">
+                    Definidos pelo tipo {TASK_KIND_LABELS[kind]} (além de &quot;não marcado&quot;).
+                  </p>
+                </>
+              ) : (
+                <>
+                  <div className="flex flex-wrap gap-1.5">
+                    {STATUS_ORDER.map((state) => {
+                      const selected = allowedStates.includes(state);
+                      const c = STATUS_COLORS[state];
+                      return (
+                        <button
+                          key={state}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => toggleAllowed(state)}
+                          className={`flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition ${
+                            selected
+                              ? "bg-indigo-600 text-white"
+                              : "bg-white text-zinc-600 shadow-sm dark:bg-zinc-800 dark:text-zinc-300"
+                          }`}
+                        >
+                          <span aria-hidden className="text-sm leading-none">{c.glyph}</span>
+                          {c.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="mt-1.5 text-xs text-zinc-500 dark:text-zinc-400">
+                    Quais estados esta tarefa pode receber ao ser tocada. O estado &quot;não
+                    marcado&quot; está sempre disponível.
+                  </p>
+                </>
+              )}
             </div>
 
             {error && (

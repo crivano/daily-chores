@@ -1,7 +1,7 @@
 import type { Exercise, Task } from "@/generated/prisma/client";
 import { parseMealPlan, type MealPlan } from "./domain/meal";
-import { normalizeAllowedStates, type TaskState } from "./domain/states";
-import { isTaskKind, type TaskKind } from "./domain/taskKind";
+import type { TaskState } from "./domain/states";
+import { effectiveAllowedStates, isTaskKind, type TaskKind } from "./domain/taskKind";
 import type { LoadUnit } from "./domain/workout";
 import { timeToMinutes } from "./format";
 
@@ -65,7 +65,7 @@ export function taskToDTO(task: TaskWithExercises, dependents: { id: string; nam
     time: task.time,
     anchorId: task.anchorId,
     offsetMinutes: task.offsetMinutes,
-    allowedStates: normalizeAllowedStates(task.allowedStates),
+    allowedStates: effectiveAllowedStates(task.kind, task.allowedStates),
     kind,
     exercises:
       kind === "WORKOUT"

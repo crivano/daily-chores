@@ -30,9 +30,10 @@ export interface TaskLike {
   anchorId: string | null;
   offsetMinutes: number | null;
   // Estados marcáveis ([] = sem restrição) — não afeta agendamento, mas o
-  // TaskLike espalha por DTOs do dia; normalizado por normalizeAllowedStates.
+  // TaskLike espalha por DTOs do dia; resolvido por effectiveAllowedStates
+  // (tipos com estados fixos ignoram o valor gravado).
   allowedStates?: string[];
-  // "SIMPLE" | "WORKOUT" | "MEAL" — também não afeta agendamento; o payload do
+  // "SIMPLE" | "WORKOUT" | "MEAL" | "MEDICATION" — também não afeta agendamento; o payload do
   // dia usa para anexar exercícios da série ou cardápio da refeição.
   kind?: string;
   mealPlan?: unknown;

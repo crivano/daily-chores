@@ -10,7 +10,8 @@ import { fromZonedTime } from "date-fns-tz";
 
 import type { Exercise, Prisma, Task } from "@/generated/prisma/client";
 import { DEFAULT_TZ, dateInTZ, isValidLocalDate, nominal } from "./domain/schedule";
-import { isTaskState, normalizeAllowedStates } from "./domain/states";
+import { isTaskState } from "./domain/states";
+import { effectiveAllowedStates } from "./domain/taskKind";
 import {
   autoCompleteState,
   describeDayValueAdjustment,
@@ -224,7 +225,7 @@ async function applyWorkoutCompletion(
       logs.map((l) => l.exerciseId),
     ),
     current: completion && isTaskState(completion.status) ? completion.status : completion ? "DONE" : null,
-    autoState: autoCompleteState(normalizeAllowedStates(task.allowedStates)),
+    autoState: autoCompleteState(effectiveAllowedStates(task.kind, task.allowedStates)),
     lastDoneAt: completedAt,
   });
   if (action.kind === "upsert") {

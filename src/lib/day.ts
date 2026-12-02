@@ -19,7 +19,8 @@ import {
   type TaskLike,
   type TasksById,
 } from "./domain/schedule";
-import { isConclusive, isTaskState, normalizeAllowedStates, type TaskState } from "./domain/states";
+import { isConclusive, isTaskState, type TaskState } from "./domain/states";
+import { effectiveAllowedStates } from "./domain/taskKind";
 import { compareTasksByTimeName } from "./dto";
 import { prisma } from "./prisma";
 
@@ -106,7 +107,7 @@ export async function getDayPayload(userId: string, requested?: string | null): 
       completedAtLabel: c ? timeOf(c.completedAt) : null,
       timeLabel: eff ? timeOf(eff) : undefined,
       note,
-      allowedStates: normalizeAllowedStates(task.allowedStates),
+      allowedStates: effectiveAllowedStates(task.kind, task.allowedStates),
       ...(task.kind === "WORKOUT" ? { workout: workoutOf(task.id) } : {}),
       ...(mealPlan ? { mealPlan } : {}),
     };

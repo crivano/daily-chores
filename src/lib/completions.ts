@@ -5,7 +5,8 @@
 import { fromZonedTime } from "date-fns-tz";
 
 import { DEFAULT_TZ, dateInTZ, isValidLocalDate, nominal, type TaskLike } from "./domain/schedule";
-import { isStateAllowed, normalizeAllowedStates, type TaskState } from "./domain/states";
+import { isStateAllowed, type TaskState } from "./domain/states";
+import { effectiveAllowedStates } from "./domain/taskKind";
 import { prisma } from "./prisma";
 import { syncAlarms } from "./sync";
 
@@ -55,7 +56,7 @@ export async function setCompletion(args: {
   if (!task || task.userId !== userId) return { ok: false, status: 404, message: "Tarefa não encontrada." };
 
   // Restrição por tarefa: estados que ela aceita ser marcada ([] = todas).
-  if (status && status !== "NONE" && !isStateAllowed(normalizeAllowedStates(task.allowedStates), status)) {
+  if (status && status !== "NONE" && !isStateAllowed(effectiveAllowedStates(task.kind, task.allowedStates), status)) {
     return { ok: false, status: 400, message: "Este estado não está disponível para esta tarefa." };
   }
 

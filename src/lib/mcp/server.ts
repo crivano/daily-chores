@@ -14,6 +14,7 @@ import { setCompletion } from "../completions";
 import { getDayPayload } from "../day";
 import { DEFAULT_TZ, dateInTZ } from "../domain/schedule";
 import { buildTaskDTOs, compareTaskDTOs } from "../dto";
+import { TASK_KINDS } from "../domain/taskKind";
 import { setExerciseLog } from "../exercises";
 import { prisma } from "../prisma";
 import {
@@ -34,7 +35,8 @@ const INSTRUCTIONS = `Daily Chores é o app de rotinas diárias do usuário (UI 
 Conceitos:
 - Tarefa recorrente: scheduleType "WEEKLY" (weekdays: 0=domingo … 6=sábado) ou "MONTHLY" (monthDay 1..31; meses sem o dia não ocorrem). time "HH:mm" opcional (sem hora = tarefa sem horário fixo). Notificação push no horário.
 - Tarefa relativa: anchorTaskId aponta para outra tarefa. Com time, a âncora também precisa ter hora e o atraso da âncora desloca a dependente. Sem time, offsetMinutes (≥ 0) é obrigatório: notifica X min após a âncora ser concluída. A cadeia inteira precisa ter a mesma recorrência; ciclos são proibidos; não dá para excluir uma âncora com dependentes.
-- Estados do dia: NONE (não marcado), DONE (feito), CANCELLED (cancelado — silencia mas não conta), HAPPY/INDIFFERENT/SAD (feito com humor), BOMB (falha registrada, ex.: estourou a dieta). allowedStates restringe os estados marcáveis (null/[] = todos).
+- Estados do dia: NONE (não marcado), DONE (feito), CANCELLED (cancelado — silencia mas não conta), HAPPY/INDIFFERENT/SAD (feito com humor), BOMB (falha registrada, ex.: estourou a dieta). allowedStates restringe os estados marcáveis (null/[] = todos) — só é configurável em tarefas SIMPLE. Os demais tipos têm estados FIXOS (o allowedStates enviado é ignorado): MEDICATION e WORKOUT = DONE/CANCELLED; MEAL = DONE/CANCELLED/HAPPY/INDIFFERENT/SAD/BOMB.
+- Remédios: kind "MEDICATION" — tarefa comum (tomou = DONE, não vai tomar = CANCELLED).
 - Séries de exercícios: kind "WORKOUT" com lista de exercícios (sets, reps, durationSec, load + loadUnit kg|lb, restSec, notes). Marcar o último exercício do dia conclui a tarefa automaticamente. Ajustar valores de um exercício NÃO marcado no dia muda o plano dos próximos treinos; de um exercício marcado, corrige só o registro daquele dia (vale para qualquer data). Todas as alterações feitas nos exercícios (cadastro ou ajustes no dia) ficam registradas com data/hora em get_workout_history (campo changes).
 - Refeições (cardápio): kind "MEAL" com mealPlan para consulta rápida no dia. Estrutura: options (≥ 1 variação, ex.: Jantar "Comida" e "Opção lanche"; name obrigatório quando há ≥ 2 variações), cada uma com items (food, quantity opcional, substitutions[] com food + quantity opcional) e notes opcional; além de notes gerais opcionais no mealPlan. Na tela Hoje o usuário abre o cardápio para consultar opções/substituições e marca o estado da tarefa normalmente.
 - Lista de compras: dividida por locais configuráveis (ex.: Supermercado, Feira). Cada local mantém itens persistentes separados entre não marcados (checked=false → a comprar) e marcados (checked=true → já comprados/em casa). Quando um item acaba, basta desmarcá-lo (ou re-adicioná-lo com add_shopping_item) para voltar para "a comprar".
@@ -97,9 +99,9 @@ const taskFields = {
   time: TIME.nullable().describe("Horário fixo HH:mm; null = sem hora."),
   anchorTaskId: z.string().nullable().describe("Id da tarefa âncora (tarefa relativa); null = independente."),
   offsetMinutes: z.number().int().min(0).nullable().describe("Relativa sem hora: minutos após a âncora ser concluída."),
-  allowedStates: z.array(z.enum(STATE_VALUES)).nullable().describe("Estados marcáveis; null ou [] = todos."),
+  allowedStates: z.array(z.enum(STATE_VALUES)).nullable().describe("Estados marcáveis (só kind SIMPLE); null ou [] = todos. Ignorado nos demais tipos, que têm estados fixos."),
   active: z.boolean().describe("false desativa (sem notificações) sem excluir."),
-  kind: z.enum(["SIMPLE", "WORKOUT", "MEAL"]).describe("WORKOUT = série de exercícios (exige exercises); MEAL = refeição com cardápio (exige mealPlan)."),
+  kind: z.enum(TASK_KINDS).describe("SIMPLE = tarefa comum; MEDICATION = remédio; WORKOUT = série de exercícios (exige exercises); MEAL = refeição com cardápio (exige mealPlan)."),
   exercises: z
     .array(exerciseSchema)
     .describe("Lista COMPLETA de exercícios da série, na ordem de execução. Exercícios ativos omitidos são arquivados."),
@@ -208,7 +210,7 @@ export function buildMcpServer(userId: string): McpServer {
     {
       title: "Criar tarefa",
       description:
-        "Cria uma tarefa recorrente (simples, série de exercícios com kind WORKOUT + exercises, ou refeição com kind MEAL + mealPlan). WEEKLY exige weekdays; MONTHLY exige monthDay. Sem allowedStates, todos os estados ficam disponíveis.",
+        "Cria uma tarefa recorrente (simples, remédio com kind MEDICATION, série de exercícios com kind WORKOUT + exercises, ou refeição com kind MEAL + mealPlan). WEEKLY exige weekdays; MONTHLY exige monthDay. Em SIMPLE, sem allowedStates todos os estados ficam disponíveis; nos demais tipos os estados são fixos.",
       inputSchema: createSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
