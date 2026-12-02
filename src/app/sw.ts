@@ -1,7 +1,10 @@
 /// <reference lib="webworker" />
 import { defaultCache } from "@serwist/next/worker";
 import type { PrecacheEntry, SerwistGlobalConfig } from "serwist";
-import { CacheFirst, ExpirationPlugin, Serwist } from "serwist";
+import type { SerwistPlugin } from "serwist";
+import { CacheFirst, ExpirationPlugin, NetworkOnly, Serwist, StaleWhileRevalidate } from "serwist";
+
+import { APP_SHELL_CACHE, APP_SHELL_PATHS } from "@/lib/appShell";
 
 declare global {
   interface WorkerGlobalScope extends SerwistGlobalConfig {
@@ -11,12 +14,56 @@ declare global {
 
 declare const self: ServiceWorkerGlobalScope;
 
+/**
+ * Casca das telas cujos dados vivem no client (DayBoard/ShoppingBoard/
+ * StatsBoard, com cache localStorage). Só guarda 200 "de verdade": resposta
+ * que terminou num redirect (sessão expirada → /login) NÃO entra — e ainda
+ * apaga a casca guardada, para a próxima abertura cair no login em vez de
+ * mostrar a casca de uma sessão morta.
+ */
+const appShellPlugin: SerwistPlugin = {
+  cacheWillUpdate: async ({ response }) => {
+    if (response.status === 200 && !response.redirected) return response;
+    // Navegações usam redirect "manual" ⇒ o 307 do proxy chega como opaqueredirect.
+    if (response.redirected || response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
+      await caches.delete(APP_SHELL_CACHE);
+    }
+    return null;
+  },
+};
+
 const serwist = new Serwist({
   precacheEntries: self.__SW_MANIFEST,
   skipWaiting: true,
   clientsClaim: true,
   navigationPreload: true,
   runtimeCaching: [
+    {
+      // Abertura instantânea mesmo com o Cloud Run frio (escala a zero): a
+      // navegação de documento para as telas "casca" responde do cache e
+      // revalida em segundo plano (o que também acorda a instância). Antes
+      // caía no NetworkFirst sem timeout do defaultCache e esperava o cold
+      // start inteiro com tela branca. /tarefas e /configuracoes ficam de
+      // fora: renderizam dados no servidor, e servir esses dados velhos
+      // induziria edições sobre estado antigo.
+      matcher: ({ request, url, sameOrigin }) =>
+        sameOrigin && request.mode === "navigate" && APP_SHELL_PATHS.includes(url.pathname),
+      handler: new StaleWhileRevalidate({
+        cacheName: APP_SHELL_CACHE,
+        // Ignora ?d=… etc. — a casca é a mesma; o client lê a query.
+        matchOptions: { ignoreSearch: true },
+        plugins: [appShellPlugin],
+      }),
+    },
+    {
+      // Payloads com cache próprio no client (localStorage): o NetworkFirst do
+      // defaultCache devolveria, após 10 s de cold start, uma resposta velha
+      // do Cache Storage como se fosse fresca — e o client a gravaria como
+      // verdade por cima do estado mais novo. Aqui é rede ou erro.
+      matcher: ({ url, sameOrigin }) =>
+        sameOrigin && ["/api/day", "/api/shopping", "/api/stats"].includes(url.pathname),
+      handler: new NetworkOnly(),
+    },
     ...defaultCache,
     {
       // network-first nas rotas vem do defaultCache; assets estáticos são cache-first.
@@ -81,6 +128,15 @@ self.addEventListener("notificationclick", (event) => {
       return self.clients.openWindow("/");
     })(),
   );
+});
+
+/**
+ * SW novo = build novo: a casca guardada referencia chunks do build anterior
+ * (que o precache do SW novo acaba de descartar e o servidor já não serve).
+ * Descarta-a — a abertura seguinte a um deploy vai à rede uma vez.
+ */
+self.addEventListener("activate", (event) => {
+  event.waitUntil(caches.delete(APP_SHELL_CACHE));
 });
 
 serwist.addEventListeners();

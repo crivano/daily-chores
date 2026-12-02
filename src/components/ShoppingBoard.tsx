@@ -14,12 +14,14 @@ import {
   type ShoppingItemDTO,
   type ShoppingPayload,
 } from "@/lib/domain/shopping";
+import { redirectIfUnauthorized } from "@/lib/appShell";
 import {
   readLastPlaceId,
   readShoppingCache,
   writeLastPlaceId,
   writeShoppingCache,
 } from "@/lib/shoppingCache";
+import { RefreshingPill } from "./RefreshingPill";
 import { ShoppingItemRow } from "./ShoppingItemRow";
 import { ShoppingPlacesModal } from "./ShoppingPlacesModal";
 
@@ -65,6 +67,7 @@ export function ShoppingBoard({ userId }: { userId: string }) {
   const [data, setData] = useState<ShoppingPayload | null>(null);
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
+  const [cacheState, setCacheState] = useState<"refreshing" | "offline" | null>(null);
   const [placesOpen, setPlacesOpen] = useState(false);
   const [draftName, setDraftName] = useState("");
   const [checkedOpen, setCheckedOpen] = useState(true);
@@ -104,7 +107,10 @@ export function ShoppingBoard({ userId }: { userId: string }) {
     async (opts?: { fromCache?: boolean }) => {
       if (opts?.fromCache) {
         const cached = readShoppingCache(userId);
-        if (cached && !dataRef.current) commitData(cached);
+        if (cached && !dataRef.current) {
+          commitData(cached);
+          setCacheState("refreshing");
+        }
         const lastPlace = readLastPlaceId(userId);
         if (lastPlace) setSelectedPlaceId(lastPlace);
       }
@@ -119,13 +125,16 @@ export function ShoppingBoard({ userId }: { userId: string }) {
           signal: ac.signal,
           cache: "no-store",
         });
+        if (redirectIfUnauthorized(res)) return;
         if (!res.ok) throw new Error(String(res.status));
         const fresh = (await res.json()) as ShoppingPayload;
         if (ac.signal.aborted) return;
         applyServerShopping(fresh);
+        setCacheState(null);
       } catch (err) {
         if ((err as Error)?.name === "AbortError" || ac.signal.aborted) return;
         if (!dataRef.current) setLoadError(true);
+        setCacheState((s) => (s ? "offline" : s));
       }
     },
     // commitData/applyServerShopping só tocam em refs e setters estáveis.
@@ -498,6 +507,7 @@ export function ShoppingBoard({ userId }: { userId: string }) {
 
   return (
     <>
+      <RefreshingPill state={cacheState} />
       <header className="mb-5 flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-xl font-semibold tracking-tight">Compras</h1>

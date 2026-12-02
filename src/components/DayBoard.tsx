@@ -4,9 +4,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 
 import { ProgressRing } from "./ProgressRing";
+import { RefreshingPill } from "./RefreshingPill";
 import { TaskRow } from "./TaskRow";
 import type { ExerciseMutation } from "./WorkoutExercises";
 import { DAY_CHANGED_EVENT } from "@/lib/clientEvents";
+import { redirectIfUnauthorized } from "@/lib/appShell";
 import { readDayCache, writeDayCache } from "@/lib/dayCache";
 import type { DayPayload, DayTaskDTO } from "@/lib/domain/day";
 import { DEFAULT_TZ, addDays, dateInTZ, isValidLocalDate } from "@/lib/domain/schedule";
@@ -104,6 +106,8 @@ export function DayBoard({ userId }: { userId: string }) {
   });
   const [day, setDay] = useState<DayPayload | null>(null);
   const [loadError, setLoadError] = useState(false);
+  /** Tela pintada do cache local à espera da rede (ou rede falhou). */
+  const [cacheState, setCacheState] = useState<"refreshing" | "offline" | null>(null);
 
   const viewDRef = useRef<string | null>(null);
   const dayRef = useRef<DayPayload | null>(null);
@@ -220,6 +224,7 @@ export function DayBoard({ userId }: { userId: string }) {
         // Sem cache → esqueleto (evita exibir dados de outro dia durante o load).
         const cached = readDayCache(userId, target ?? todayBrowserTz());
         if (cached) commitDay(cached);
+        setCacheState(cached ? "refreshing" : null);
       }
       abortRef.current?.abort();
       const ac = new AbortController();
@@ -230,15 +235,18 @@ export function DayBoard({ userId }: { userId: string }) {
           signal: ac.signal,
           cache: "no-store",
         });
+        if (redirectIfUnauthorized(res)) return;
         if (!res.ok) throw new Error(String(res.status));
         const fresh = (await res.json()) as DayPayload;
         if (ac.signal.aborted) return;
         applyServerDay(fresh);
+        setCacheState(null);
         // Sem ?d o servidor decide "hoje" — adota (lida com virada de dia).
         setViewD(fresh.today ? null : fresh.date);
       } catch (err) {
         if ((err as Error)?.name === "AbortError" || ac.signal.aborted) return;
         setLoadError(true);
+        setCacheState((s) => (s ? "offline" : s));
       }
     },
     // commitDay/applyServerDay são funções do render que só tocam em refs e
@@ -678,6 +686,7 @@ export function DayBoard({ userId }: { userId: string }) {
   return (
     <>
       {pullIndicator}
+      <RefreshingPill state={cacheState} />
       {/* Alvo do arrasto horizontal (transform/opacity pintados via ref). */}
       <div ref={swipeBoxRef}>
       <header className="mb-6 flex items-start justify-between gap-4">

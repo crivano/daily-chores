@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { logoutAction } from "@/app/(app)/configuracoes/actions";
+import { clearAppShellCache } from "@/lib/appShell";
 
 const COMMON_TZ = [
   "America/Sao_Paulo",
@@ -239,7 +240,8 @@ export function SettingsClient({ email, timezone, timezoneDefaulted, vapidPublic
       </section>
 
       <section className={card}>
-        <form action={logoutAction}>
+        {/* A casca em cache do SW carrega a sessão — limpa antes de sair. */}
+        <form action={logoutAction} onSubmit={() => void clearAppShellCache()}>
           <button type="submit" className={`${buttonSecondary} w-full`}>
             Sair da conta
           </button>

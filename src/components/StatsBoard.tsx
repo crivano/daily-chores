@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { redirectIfUnauthorized } from "@/lib/appShell";
 import { DEFAULT_TZ, addDays, dateInTZ } from "@/lib/domain/schedule";
 import { conclusivesOf, formatLocalDate, markedOf, type StatsPayload } from "@/lib/domain/stats";
 import { StatsDonut } from "./StatsDonut";
@@ -50,6 +51,7 @@ export function StatsBoard() {
         signal: ac.signal,
         cache: "no-store",
       });
+      if (redirectIfUnauthorized(res)) return;
       if (!res.ok) throw new Error(String(res.status));
       const fresh = (await res.json()) as StatsPayload;
       if (ac.signal.aborted) return;
