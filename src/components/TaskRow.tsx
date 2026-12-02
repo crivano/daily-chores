@@ -1,10 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 
 import type { DayTaskDTO } from "@/lib/domain/day";
 import { mealSummary } from "@/lib/domain/meal";
-import { STATE_META, nextStateAllowed, type TaskState } from "@/lib/domain/states";
+import { STATE_META, toggleState, type TaskState } from "@/lib/domain/states";
+import { StateIcon } from "./StateIcon";
+import { StatePicker, useLongPress } from "./StatePicker";
 import { MealPlanView } from "./MealPlanView";
 import { WorkoutExercises, type ExerciseMutation } from "./WorkoutExercises";
 
@@ -18,63 +20,17 @@ interface Props {
   onMutateExercise?: (exerciseId: string, m: ExerciseMutation) => Promise<boolean>;
 }
 
-/** Ícone do estado (28px) — círculo, check, proibido ou humor. */
-function StateIcon({ state }: { state: TaskState }) {
-  const base = "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg";
-  switch (state) {
-    case "DONE":
-      return (
-        <span aria-hidden className={`${base} border-2 border-indigo-600 bg-indigo-600 text-white`}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={3.5} className="h-4 w-4" strokeLinecap="round" strokeLinejoin="round">
-            <path d="m5 13 4 4L19 7" />
-          </svg>
-        </span>
-      );
-    case "CANCELLED":
-      return (
-        <span aria-hidden className={`${base} border-2 border-zinc-400 text-zinc-400 dark:border-zinc-500 dark:text-zinc-500`}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="h-4 w-4" strokeLinecap="round">
-            <circle cx="12" cy="12" r="9" />
-            <path d="m5.5 5.5 13 13" />
-          </svg>
-        </span>
-      );
-    case "HAPPY":
-    case "INDIFFERENT":
-    case "SAD": {
-      const emoji = state === "HAPPY" ? "😊" : state === "INDIFFERENT" ? "😐" : "😟";
-      const tint =
-        state === "HAPPY"
-          ? "bg-emerald-100 dark:bg-emerald-500/15"
-          : state === "INDIFFERENT"
-            ? "bg-amber-100 dark:bg-amber-500/15"
-            : "bg-rose-100 dark:bg-rose-500/15";
-      return (
-        <span aria-hidden className={`${base} ${tint} text-base leading-none`}>
-          {emoji}
-        </span>
-      );
-    }
-    case "BOMB":
-      return (
-        <span aria-hidden className={`${base} bg-orange-100 text-base leading-none dark:bg-orange-500/15`}>
-          💣
-        </span>
-      );
-    default:
-      return (
-        <span aria-hidden className={`${base} border-2 border-zinc-300 dark:border-zinc-600`} />
-      );
-  }
-}
-
 /**
- * Linha da lista do dia — controle rotativo de estado + nome + UM horário no
+ * Linha da lista do dia — checkbox de estado + nome + UM horário no
  * fim da linha: o previsto (pendente, índigo) ou o executado (com registro,
  * verde/cinza). A caneta à esquerda do horário abre o editor; nele, o botão de
  * relógio aplica o horário previsto como hora de conclusão. Como a caneta tem
  * largura fixa e fica sempre à esquerda, os horários ficam alinhados no fim
  * das linhas.
+ *
+ * Estado: toque simples alterna marcado/desmarcado (toggleState — "Feito" ou o
+ * estado padrão permitido); toque longo / clique direito / tecla de menu abre o
+ * StatePicker com todos os estados permitidos (humores, Cancelado, Bomba…).
  */
 export function TaskRow({ task, onSetState, onSetTime, onMutateExercise }: Props) {
   const [error, setError] = useState(false);
@@ -82,19 +38,26 @@ export function TaskRow({ task, onSetState, onSetTime, onMutateExercise }: Props
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   // Série de exercícios ou refeição com cardápio: tocar na linha abre/fecha o
-  // conteúdo; o ícone de estado vira um botão próprio (ciclo de estados segue
-  // disponível em 1 toque — ex.: Feito, Feliz, Bomba).
+  // conteúdo; o ícone de estado vira um botão próprio (toggle em 1 toque,
+  // seletor no toque longo).
   const workout = task.workout;
   const mealPlan = task.mealPlan;
   const expandable = Boolean(workout || mealPlan);
   const [open, setOpen] = useState(false);
 
   const meta = STATE_META[task.state];
-  // Ciclo da linha pula estados não permitidos para ESTA tarefa (null = todas,
-  // inclusive caches antigos do dia sem o campo). Sem nenhum permitido, o toque
-  // não muda nada (NONE → NONE) — tarefa de consulta/lembrete.
-  const next = nextStateAllowed(task.state, task.allowedStates ?? null);
-  const cycleLabel = next === task.state ? meta.label : `${meta.label} — toque para mudar para ${STATE_META[next].label.toLowerCase()}`;
+  // Estados permitidos para ESTA tarefa (null = todos, inclusive caches antigos
+  // do dia sem o campo).
+  const allowed = task.allowedStates ?? null;
+  const next = toggleState(task.state, allowed);
+  const cycleLabel =
+    next === task.state
+      ? meta.label
+      : `${meta.label} — toque para ${task.state === "NONE" ? "marcar" : "desmarcar"}; segure para escolher o estado`;
+  const [picking, setPicking] = useState(false);
+  const openPicker = useCallback(() => setPicking(true), []);
+  const closePicker = useCallback(() => setPicking(false), []);
+  const longPress = useLongPress(openPicker);
 
   // Com registro = qualquer Completion do dia (conclusiva ou CANCELADA): o
   // clique já gravou um timestamp real, então o horário exibido é o executado.
@@ -106,10 +69,26 @@ export function TaskRow({ task, onSetState, onSetTime, onMutateExercise }: Props
     setTimeout(() => setError(false), 3000);
   }
 
-  async function cycle() {
+  async function applyState(state: TaskState) {
+    if (state === task.state) return;
     setError(false);
-    const ok = await onSetState(next);
+    const ok = await onSetState(state);
     if (!ok) flashError();
+  }
+
+  function cycle() {
+    if (longPress.consumeClick()) return; // soltar do toque longo
+    void applyState(next);
+  }
+
+  function pick(state: TaskState) {
+    setPicking(false);
+    void applyState(state);
+  }
+
+  /** Tecla de menu / Shift+F10 abrem o seletor (equivalente ao toque longo). */
+  function isMenuKey(e: React.KeyboardEvent) {
+    return e.key === "ContextMenu" || (e.shiftKey && e.key === "F10");
   }
 
   function openEditor() {
@@ -129,6 +108,8 @@ export function TaskRow({ task, onSetState, onSetTime, onMutateExercise }: Props
 
   const mealSubtitle = mealPlan ? mealSummary(mealPlan) : null;
   const rowAction = expandable ? () => setOpen((o) => !o) : cycle;
+  // Classes que impedem seleção de texto / callout do iOS durante a pressão.
+  const noCallout = "select-none [-webkit-touch-callout:none]";
   const rowLabel = workout
     ? `${task.name}: ${workout.done} de ${workout.total} exercícios — toque para ${open ? "fechar" : "ver"} a lista`
     : mealPlan
@@ -144,13 +125,17 @@ export function TaskRow({ task, onSetState, onSetTime, onMutateExercise }: Props
         aria-expanded={expandable ? open : undefined}
         title={expandable ? undefined : cycleLabel}
         onClick={rowAction}
+        {...(expandable ? {} : longPress.handlers)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
+          if (!expandable && isMenuKey(e)) {
+            e.preventDefault();
+            openPicker();
+          } else if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
             rowAction();
           }
         }}
-        className={`flex min-h-16 w-full cursor-pointer items-center gap-3 rounded-2xl bg-white p-4 text-left shadow-sm transition active:scale-[0.99] dark:bg-zinc-800 ${
+        className={`flex min-h-16 w-full cursor-pointer items-center gap-3 rounded-2xl bg-white p-4 text-left shadow-sm transition active:scale-[0.99] dark:bg-zinc-800 ${expandable ? "" : noCallout} ${
           task.state !== "NONE" && !open ? "opacity-50" : ""
         } ${expandable ? "shadow-none" : ""}`}
       >
@@ -163,8 +148,15 @@ export function TaskRow({ task, onSetState, onSetTime, onMutateExercise }: Props
               e.stopPropagation();
               cycle();
             }}
-            onKeyDown={(e) => e.stopPropagation()}
-            className="-m-1 rounded-xl p-1 transition active:scale-95"
+            {...longPress.handlers}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (isMenuKey(e)) {
+                e.preventDefault();
+                openPicker();
+              }
+            }}
+            className={`-m-1 rounded-xl p-1 transition active:scale-95 ${noCallout}`}
           >
             <StateIcon state={task.state} />
           </button>
@@ -310,6 +302,15 @@ export function TaskRow({ task, onSetState, onSetTime, onMutateExercise }: Props
         <div className="px-3 pb-3">
           <MealPlanView plan={mealPlan} />
         </div>
+      )}
+      {picking && (
+        <StatePicker
+          taskName={task.name}
+          current={task.state}
+          allowed={allowed}
+          onPick={pick}
+          onClose={closePicker}
+        />
       )}
       {error && (
         <span className="pointer-events-none absolute -top-2 left-1/2 z-10 -translate-x-1/2 rounded-full bg-red-600 px-3 py-1 text-xs font-medium text-white shadow">

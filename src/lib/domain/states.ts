@@ -94,6 +94,23 @@ export function nextStateAllowed(state: TaskState, allowed: AllowedStates): Task
 }
 
 /**
+ * Estado do toque simples (checkbox): marcado → "NONE"; não marcado → o estado
+ * padrão de conclusão da tarefa ("DONE" se permitido; senão o 1º conclusivo
+ * permitido; senão o 1º permitido — ex.: só "Cancelado"). Os demais estados
+ * ficam no seletor do toque longo (ver selectableStates).
+ */
+export function toggleState(state: TaskState, allowed: AllowedStates): TaskState {
+  if (state !== "NONE") return "NONE";
+  if (isStateAllowed(allowed, "DONE")) return "DONE";
+  return allowed?.find((s) => STATE_META[s].conclusive) ?? allowed?.[0] ?? "NONE";
+}
+
+/** Opções do seletor (toque longo): "NONE" + permitidos, na ordem canônica. */
+export function selectableStates(allowed: AllowedStates): TaskState[] {
+  return STATE_CYCLE.filter((s) => isStateAllowed(allowed, s));
+}
+
+/**
  * Normaliza um valor bruto (banco/API) para AllowedStates de DTO:
  * não-array OU array vazio → null (sem restrição — convenção do banco, onde
  * ARRAY vazio é o default histórico); array → valores válidos sem "NONE",

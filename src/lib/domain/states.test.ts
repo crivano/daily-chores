@@ -9,6 +9,8 @@ import {
   nextState,
   nextStateAllowed,
   normalizeAllowedStates,
+  selectableStates,
+  toggleState,
 } from "./states";
 
 describe("states", () => {
@@ -99,5 +101,28 @@ describe("estados permitidos por tarefa", () => {
     expect(normalizeAllowedStates(["NONE"])).toBeNull();
     expect(normalizeAllowedStates(["x", 42])).toBeNull();
     expect(normalizeAllowedStates(["NONE", "BOMB"])).toEqual(["BOMB"]);
+  });
+});
+
+describe("toque simples (toggle) e seletor do toque longo", () => {
+  it("marcado sempre volta a NONE", () => {
+    for (const s of COMPLETION_STATUSES) expect(toggleState(s, null)).toBe("NONE");
+    expect(toggleState("BOMB", ["DONE"])).toBe("NONE");
+  });
+
+  it("não marcado vai para DONE quando permitido", () => {
+    expect(toggleState("NONE", null)).toBe("DONE");
+    expect(toggleState("NONE", ["DONE", "BOMB"])).toBe("DONE");
+  });
+
+  it("sem DONE: 1º conclusivo permitido; senão o 1º permitido", () => {
+    expect(toggleState("NONE", ["CANCELLED", "HAPPY", "BOMB"])).toBe("HAPPY");
+    expect(toggleState("NONE", ["BOMB"])).toBe("BOMB");
+    expect(toggleState("NONE", ["CANCELLED"])).toBe("CANCELLED");
+  });
+
+  it("seletor lista NONE + permitidos na ordem canônica", () => {
+    expect(selectableStates(null)).toEqual(STATE_CYCLE);
+    expect(selectableStates(["BOMB", "DONE"])).toEqual(["NONE", "DONE", "BOMB"]);
   });
 });
