@@ -4,7 +4,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { redirectIfUnauthorized } from "@/lib/appShell";
 import { DEFAULT_TZ, addDays, dateInTZ } from "@/lib/domain/schedule";
-import { conclusivesOf, formatLocalDate, markedOf, type StatsPayload } from "@/lib/domain/stats";
+import {
+  conclusivesOf,
+  formatLocalDate,
+  markedOf,
+  mealAdherenceOf,
+  mealAdherenceRate,
+  type StatsPayload,
+} from "@/lib/domain/stats";
+import type { TaskKind } from "@/lib/domain/taskKind";
 import { StatsDonut } from "./StatsDonut";
 import { StatsRangePicker, type StatsMode } from "./StatsRangePicker";
 import { StatsTimeline } from "./StatsTimeline";
@@ -20,12 +28,24 @@ function browserToday(): string {
   }
 }
 
+interface StatsBoardProps {
+  apiBase?: string;
+  kindFilter?: TaskKind | null;
+  showMealAdherence?: boolean;
+  embedded?: boolean;
+}
+
 /**
- * Painel de estatísticas (client): busca GET /api/stats ao montar e a cada
- * troca de intervalo (Semana/Mês/Datas). Sem cache — dados agregados são
- * baratos e sempre frescos.
+ * Painel de estatísticas (client): busca GET /api/stats (ou `apiBase` no modo
+ * acompanhado) ao montar e a cada troca de intervalo (Semana/Mês/Datas). Sem
+ * cache — dados agregados são baratos e sempre frescos.
  */
-export function StatsBoard() {
+export function StatsBoard({
+  apiBase = "/api/stats",
+  kindFilter = null,
+  showMealAdherence = false,
+  embedded = false,
+}: StatsBoardProps = {}) {
   const [mode, setMode] = useState<StatsMode>("week");
   // Inicial no navegador (default = últimos 7 dias); o primeiro payload do
   // servidor traz o "hoje" do fuso do usuário, âncora dos próximos atalhos.
@@ -47,7 +67,9 @@ export function StatsBoard() {
     setError(false);
     setRefreshing(true);
     try {
-      const res = await fetch(`/api/stats?from=${from}&to=${to}`, {
+      const qs = new URLSearchParams({ from, to });
+      if (kindFilter) qs.set("kind", kindFilter);
+      const res = await fetch(`${apiBase}?${qs.toString()}`, {
         signal: ac.signal,
         cache: "no-store",
       });
@@ -63,7 +85,7 @@ export function StatsBoard() {
     } finally {
       if (!ac.signal.aborted) setRefreshing(false);
     }
-  }, []);
+  }, [apiBase, kindFilter]);
 
   // Montagem e troca de intervalo. Agendado em timer para sair do corpo
   // síncrono do efeito (mesmo padrão do DayBoard); o cleanup cancela cargas
@@ -140,12 +162,12 @@ export function StatsBoard() {
   return (
     <div className="transition-opacity duration-150 data-[refreshing=true]:opacity-50" data-refreshing={refreshing}>
       <header className="mb-4">
-        <h1 className="text-lg font-semibold tracking-tight">Estatísticas</h1>
-        <p className="mt-0.5 text-sm text-zinc-500 tabular-nums dark:text-zinc-400">
+        {!embedded && <h1 className="text-lg font-semibold tracking-tight">Estatísticas</h1>}
+        <p className={`${embedded ? "" : "mt-0.5 "}text-sm text-zinc-500 tabular-nums dark:text-zinc-400`}>
           {formatLocalDate(stats.from, "d MMM")} – {formatLocalDate(stats.to, "d MMM")} ·{" "}
           {stats.days} {stats.days === 1 ? "dia" : "dias"}
         </p>
-        {stats.tzDefaulted && (
+        {stats.tzDefaulted && !embedded && (
           <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
             Usando o fuso padrão ({DEFAULT_TZ}) — ajuste em Ajustes.
           </p>
@@ -215,6 +237,40 @@ export function StatsBoard() {
               <p className="mt-1 text-[11px] leading-tight text-zinc-500 dark:text-zinc-400">taxa</p>
             </div>
           </section>
+
+          {showMealAdherence && (
+            <section className="mt-3 rounded-2xl bg-white p-4 shadow-sm dark:bg-zinc-800" aria-label="Adesão alimentar">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  Adesão dentro do plano (refeições)
+                </h2>
+                <span className="text-sm font-semibold text-emerald-600 tabular-nums dark:text-emerald-400">
+                  {Math.round(mealAdherenceRate(stats.totals, stats.totalDue) * 100)}%
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="rounded-xl bg-zinc-50 p-2.5 dark:bg-zinc-900/60">
+                  <p className="text-base font-semibold text-emerald-600 tabular-nums dark:text-emerald-400">
+                    {mealAdherenceOf(stats.totals)}
+                    <span className="text-xs font-normal text-zinc-400">/{stats.totalDue}</span>
+                  </p>
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">no plano</p>
+                </div>
+                <div className="rounded-xl bg-zinc-50 p-2.5 dark:bg-zinc-900/60">
+                  <p className="text-base font-semibold text-rose-600 tabular-nums dark:text-rose-400">
+                    💣 {stats.totals.BOMB}
+                  </p>
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">bomba</p>
+                </div>
+                <div className="rounded-xl bg-zinc-50 p-2.5 dark:bg-zinc-900/60">
+                  <p className="text-base font-semibold text-zinc-600 tabular-nums dark:text-zinc-300">
+                    {Math.max(0, stats.totalDue - marked)}
+                  </p>
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">faltas</p>
+                </div>
+              </div>
+            </section>
+          )}
 
           <section className="mt-4 rounded-2xl bg-white p-4 shadow-sm dark:bg-zinc-800">
             <h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">

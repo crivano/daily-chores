@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareTaskDTOs, compareTasksByTimeName, type TaskDTO } from "./dto";
+import { buildScopedTaskDTOs, compareTaskDTOs, compareTasksByTimeName, type TaskDTO, type TaskWithExercises } from "./dto";
 
 const t = (name: string, time: string | null): TaskDTO => ({
   id: name,
@@ -9,13 +9,10 @@ const t = (name: string, time: string | null): TaskDTO => ({
   weekdays: [1, 2, 3, 4, 5],
   monthDay: null,
   time,
-  anchorId: null,
-  offsetMinutes: null,
   allowedStates: null,
   kind: "SIMPLE",
   exercises: [],
   mealPlan: null,
-  dependents: [],
 });
 
 const names = (tasks: TaskDTO[]) => tasks.map((x) => x.name);
@@ -44,8 +41,7 @@ describe("compareTaskDTOs", () => {
 
 describe("compareTasksByTimeName", () => {
   // Contrato usado por getDayPayload (tela "Hoje"): a ordem do dia é função só
-  // de {time, name} — completions não entram na assinatura, então marcar uma
-  // tarefa (ou a âncora dela) jamais reposiciona linhas da lista.
+  // de {time, name} — completions não entram na assinatura.
 
   it("seção com hora: ordem cronológica da hora fixa, empate desempata por nome", () => {
     const rows = [
@@ -56,11 +52,35 @@ describe("compareTasksByTimeName", () => {
     expect(rows.map((r) => r.name)).toEqual(["Café", "Escova", "Jantar"]);
   });
 
-  it("seção sem hora: entre si fica em A→Z (estável mesmo após concluir âncoras)", () => {
+  it("seção sem hora: entre si fica em A→Z", () => {
     const rows = [
       { name: "Vitamina C", time: null },
       { name: "Água", time: null },
     ].sort(compareTasksByTimeName);
     expect(rows.map((r) => r.name)).toEqual(["Água", "Vitamina C"]);
+  });
+});
+
+describe("buildScopedTaskDTOs", () => {
+  it("filtra apenas as tarefas dos tipos permitidos", () => {
+    const base = {
+      userId: "u1",
+      active: true,
+      createdAt: new Date(),
+      scheduleType: "WEEKLY",
+      weekdays: [1, 2, 3, 4, 5],
+      monthDay: null,
+      allowedStates: [],
+      mealPlan: null,
+      exercises: [],
+    };
+    const tasks: TaskWithExercises[] = [
+      { ...base, id: "wake", name: "Acordar", time: "07:00", kind: "SIMPLE" },
+      { ...base, id: "breakfast", name: "Café", time: "07:30", kind: "MEAL" },
+      { ...base, id: "med", name: "Vitamina", time: "08:00", kind: "MEDICATION" },
+      { ...base, id: "lunch", name: "Almoço", time: "12:00", kind: "MEAL" },
+    ];
+    const scoped = buildScopedTaskDTOs(tasks, ["MEAL"]);
+    expect(scoped.map((x) => x.id)).toEqual(["breakfast", "lunch"]);
   });
 });

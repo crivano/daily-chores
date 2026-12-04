@@ -15,7 +15,7 @@ import { preflight, withCors } from "@/lib/oauth-http";
 export const dynamic = "force-dynamic";
 
 const handler = createMcpHandler(
-  ({ authInfo }) => {
+  async ({ authInfo }) => {
     const userId = authInfo?.extra?.userId;
     if (typeof userId !== "string") throw new Error("authInfo sem userId");
     return buildMcpServer(userId);

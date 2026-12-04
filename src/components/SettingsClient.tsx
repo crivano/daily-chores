@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { logoutAction } from "@/app/(app)/configuracoes/actions";
+import { logoutAction } from "@/app/(app)/settings/actions";
 import { clearAppShellCache } from "@/lib/appShell";
 
 const COMMON_TZ = [
@@ -33,11 +33,13 @@ interface Props {
   timezone: string;
   timezoneDefaulted: boolean;
   vapidPublicKey: string | null;
+  /** Seção "Acesso compartilhado" + "Área profissional" (renderizada no servidor). */
+  accessSection?: React.ReactNode;
   /** Seção "Assistentes de IA" (renderizada no servidor, com os dados das conexões). */
   aiSection?: React.ReactNode;
 }
 
-export function SettingsClient({ email, timezone, timezoneDefaulted, vapidPublicKey, aiSection }: Props) {
+export function SettingsClient({ email, timezone, timezoneDefaulted, vapidPublicKey, accessSection, aiSection }: Props) {
   const router = useRouter();
   const [tz, setTz] = useState(timezone);
   const [permission, setPermission] = useState<NotificationPermission | "unsupported" | "loading">("loading");
@@ -218,6 +220,8 @@ export function SettingsClient({ email, timezone, timezoneDefaulted, vapidPublic
           </p>
         )}
       </section>
+
+      {accessSection}
 
       {aiSection}
 

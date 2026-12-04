@@ -4,10 +4,10 @@
  *
  * Sempre responde 200 para descartes (inativa/não devida/concluída/stale):
  * a fila não deve retentar. Atrasos: dispara mesmo assim se ainda válida.
- * Idempotência via AlarmDelivered — nunca envia push 2x pelo mesmo kind.
+ * Idempotência via AlarmDelivered — nunca envia push 2x no mesmo dia.
  */
 import { formatInTimeZone } from "date-fns-tz";
-import { DEFAULT_TZ, dateInTZ, due, effectiveAt } from "@/lib/domain/schedule";
+import { DEFAULT_TZ, dateInTZ, due, nominal } from "@/lib/domain/schedule";
 import { isAuthorizedInternalRequest } from "@/lib/internal-auth";
 import { sendPushToUser } from "@/lib/push";
 import { prisma } from "@/lib/prisma";
@@ -19,11 +19,10 @@ export async function POST(req: Request) {
   }
 
   const body = (await req.json().catch(() => null)) as
-    | { taskId?: unknown; localDate?: unknown; kind?: unknown }
+    | { taskId?: unknown; localDate?: unknown }
     | null;
   const taskId = typeof body?.taskId === "string" ? body.taskId : null;
   const localDate = typeof body?.localDate === "string" ? body.localDate : null;
-  const kind = body?.kind === "SHIFTED" ? "SHIFTED" : "NOMINAL";
   const discard = (reason: string) => Response.json({ ok: true, discarded: reason });
 
   if (!taskId || !localDate) return discard("payload");
@@ -36,25 +35,22 @@ export async function POST(req: Request) {
   if (localDate !== dateInTZ(new Date(), tz)) return discard("stale"); // disparou após virar o dia
   if (!due(task, localDate)) return discard("not-due");
 
-  const allTasks = await prisma.task.findMany({ where: { userId: task.userId } });
-  const tasksById = new Map(allTasks.map((t) => [t.id, t]));
-  const completions = await prisma.completion.findMany({
-    where: { userId: task.userId, localDate },
+  const completion = await prisma.completion.findUnique({
+    where: { taskId_localDate: { taskId: task.id, localDate } },
   });
-  const complByTask = new Map(completions.map((c) => [c.taskId, c]));
 
-  if (complByTask.has(task.id)) {
+  if (completion) {
     // Marcada antes do disparo — inclusive adiantada em dia futuro, quando
     // nenhum sync rodou depois da marcação: agenda a próxima ocorrência aqui,
     // senão ela só voltaria à fila no reconcile diário.
     await syncAlarms(task.id).catch((err) => console.error("[sync] pós-descarte", err));
     return discard("completed");
   }
-  const eff = effectiveAt(task, localDate, tz, complByTask, tasksById);
-  if (!eff) return discard("no-effective");
+  const nom = nominal(task, localDate, tz);
+  if (!nom) return discard("no-effective");
 
   try {
-    await prisma.alarmDelivered.create({ data: { taskId, localDate, kind } });
+    await prisma.alarmDelivered.create({ data: { taskId, localDate, kind: "NOMINAL" } });
   } catch (err) {
     if ((err as { code?: string }).code === "P2002") return discard("already-delivered");
     throw err;
@@ -68,7 +64,7 @@ export async function POST(req: Request) {
     tag: `alarm-${task.id}-${localDate}`,
   });
 
-  // Agenda a próxima ocorrência (e re-sincroniza a cadeia de relativas).
+  // Agenda a próxima ocorrência.
   await syncAlarms(task.id).catch((err) => console.error("[sync] pós-disparo", err));
 
   return Response.json({ ok: true, delivered: true, pushSent: push.sent });

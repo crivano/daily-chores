@@ -1,7 +1,7 @@
 /**
  * Reconciliação diária (Cloud Scheduler → OIDC da alarm-runner).
- * Rede de segurança contra DST, edição de fuso, falhas de enqueue e cadeias
- * quebradas: sincroniza todas as tarefas ativas de todos os usuários.
+ * Rede de segurança contra DST, edição de fuso e falhas de enqueue:
+ * sincroniza todas as tarefas ativas de todos os usuários.
  */
 import { isAuthorizedInternalRequest } from "@/lib/internal-auth";
 import { syncAllTasks } from "@/lib/sync";

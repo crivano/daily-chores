@@ -6,6 +6,8 @@ import {
   clampStatsRange,
   diffDays,
   formatLocalDate,
+  mealAdherenceOf,
+  mealAdherenceRate,
   type StatusCounts,
 } from "./stats";
 
@@ -20,8 +22,6 @@ function task(id: string, over: Partial<TaskLike> = {}): TaskLike {
     weekdays: [0, 1, 2, 3, 4, 5, 6],
     monthDay: null,
     time: "08:00",
-    anchorId: null,
-    offsetMinutes: null,
     ...over,
   };
 }
@@ -345,5 +345,26 @@ describe("formatLocalDate", () => {
     expect(formatLocalDate("2026-10-05", "EEEE, d 'de' MMMM 'de' yyyy")).toBe(
       "segunda-feira, 5 de outubro de 2026",
     );
+  });
+});
+
+describe("mealAdherence", () => {
+  it("conta conclusivos sem BOMB como aderência dentro do plano", () => {
+    const counts: StatusCounts = {
+      DONE: 2,
+      HAPPY: 3,
+      INDIFFERENT: 1,
+      SAD: 1,
+      BOMB: 2,
+      CANCELLED: 1,
+    };
+    expect(mealAdherenceOf(counts)).toBe(7);
+    expect(mealAdherenceRate(counts, 10)).toBeCloseTo(0.7);
+    expect(mealAdherenceRate(counts, 0)).toBe(0);
+  });
+
+  it("propaga kind opcional para StatsTask", () => {
+    const p = buildStatsPayload([task("m", { kind: "MEAL" })], [], WEEK.from, WEEK.to, TODAY);
+    expect(p.tasks[0].kind).toBe("MEAL");
   });
 });

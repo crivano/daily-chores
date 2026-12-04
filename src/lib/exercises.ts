@@ -14,17 +14,15 @@ import { isTaskState } from "./domain/states";
 import { effectiveAllowedStates } from "./domain/taskKind";
 import {
   autoCompleteState,
-  describeDayValueAdjustment,
-  describeExerciseAdded,
-  describeExerciseDiff,
-  describeExerciseRemoved,
-  describeExerciseValuesDiff,
-  describePlanEdit,
   exerciseOrderChanged,
+  exerciseSnapshotChanged,
+  exerciseValuesChanged,
   validateExercises,
   validateValuesPatch,
   valuesDiffer,
   workoutCompletionAction,
+  type ChangeSource,
+  type ExerciseChangeType,
   type ExerciseInput,
   type ExerciseSnapshot,
   type ExerciseValues,
@@ -84,13 +82,15 @@ export async function saveExercises(
   tx: Tx,
   taskId: string,
   list: ExerciseInput[],
-  opts?: { recordChanges?: boolean },
+  opts?: { recordChanges?: boolean; actorUserId?: string | null; source?: ChangeSource },
 ): Promise<void> {
   const current = await tx.exercise.findMany({
     where: { taskId, archivedAt: null },
     orderBy: { position: "asc" },
   });
   const shouldLog = opts?.recordChanges === true && current.length > 0;
+  const actorUserId = opts?.actorUserId ?? null;
+  const source: ChangeSource = opts?.source ?? "UI";
   const currentById = new Map(current.map((e) => [e.id, e]));
   const keptIds: string[] = [];
   const changes: Prisma.ExerciseChangeCreateManyInput[] = [];
@@ -101,16 +101,20 @@ export async function saveExercises(
     if (prev) {
       keptIds.push(prev.id);
       await tx.exercise.update({ where: { id: prev.id }, data: { ...fields, position } });
-      if (shouldLog) {
-        const diffs = describeExerciseDiff(snapshotOf(prev), fields);
-        if (diffs.length > 0) {
-          changes.push({
-            taskId,
-            exerciseId: prev.id,
-            exerciseName: fields.name,
-            summary: describePlanEdit(diffs),
-          });
-        }
+      if (shouldLog && exerciseSnapshotChanged(snapshotOf(prev), fields)) {
+        changes.push({
+          taskId,
+          exerciseId: prev.id,
+          exerciseName: fields.name,
+          changeType: "PLAN_EDIT",
+          sets: fields.sets,
+          reps: fields.reps,
+          durationSec: fields.durationSec,
+          load: fields.load,
+          loadUnit: fields.load != null ? fields.loadUnit : null,
+          actorUserId,
+          source,
+        });
       }
     } else {
       const created = await tx.exercise.create({ data: { ...fields, position, taskId } });
@@ -119,7 +123,14 @@ export async function saveExercises(
           taskId,
           exerciseId: created.id,
           exerciseName: fields.name,
-          summary: describeExerciseAdded(fields),
+          changeType: "ADDED",
+          sets: fields.sets,
+          reps: fields.reps,
+          durationSec: fields.durationSec,
+          load: fields.load,
+          loadUnit: fields.load != null ? fields.loadUnit : null,
+          actorUserId,
+          source,
         });
       }
     }
@@ -138,7 +149,9 @@ export async function saveExercises(
           taskId,
           exerciseId: r.id,
           exerciseName: r.name,
-          summary: describeExerciseRemoved(),
+          changeType: "REMOVED",
+          actorUserId,
+          source,
         });
       }
     }
@@ -149,7 +162,9 @@ export async function saveExercises(
       taskId,
       exerciseId: null,
       exerciseName: "(série)",
-      summary: `Ordem alterada: ${list.map((e) => e.name).join(" → ")}`,
+      changeType: "REORDERED",
+      actorUserId,
+      source,
     });
   }
 
@@ -271,8 +286,16 @@ export async function setExerciseLog(args: {
   date?: string | null;
   done?: boolean;
   values?: Record<string, unknown> | null;
+  allowedKinds?: readonly TaskKind[];
+  actorUserId?: string | null;
+  source?: ChangeSource;
 }): Promise<ExerciseLogResult> {
-  const { userId, exerciseId } = args;
+  const { userId, exerciseId, allowedKinds } = args;
+  const actorUserId = args.actorUserId ?? userId;
+  const source: ChangeSource = args.source ?? "UI";
+  if (allowedKinds && !allowedKinds.includes("WORKOUT")) {
+    return { ok: false, status: 404, message: "Exercício não encontrado." };
+  }
   const exercise = await prisma.exercise.findUnique({ where: { id: exerciseId }, include: { task: true } });
   if (!exercise || exercise.task.userId !== userId) {
     return { ok: false, status: 404, message: "Exercício não encontrado." };
@@ -314,14 +337,18 @@ export async function setExerciseLog(args: {
   // dia (snapshot); não marcado ⇒ o plano (vale para os próximos treinos).
   const planChanged = !done && valuesDiffer(plan, patch);
 
-  let changeSummary: string | null = null;
+  let pendingChange: { changeType: ExerciseChangeType; after: ExerciseValues } | null = null;
   if (planChanged) {
-    const diffs = describeExerciseValuesDiff(plan, { ...plan, ...patch });
-    if (diffs.length > 0) changeSummary = describeDayValueAdjustment(diffs, localDate, true);
+    const after = { ...plan, ...patch };
+    if (exerciseValuesChanged(plan, after)) {
+      pendingChange = { changeType: "DAY_ADJUST_PLAN", after };
+    }
   } else if (done && Object.keys(patch).length > 0) {
     const before = existingLog ? valuesOf(existingLog) : plan;
-    const diffs = describeExerciseValuesDiff(before, { ...before, ...patch });
-    if (diffs.length > 0) changeSummary = describeDayValueAdjustment(diffs, localDate, false);
+    const after = { ...before, ...patch };
+    if (exerciseValuesChanged(before, after)) {
+      pendingChange = { changeType: "DAY_ADJUST_LOG", after };
+    }
   }
 
   await prisma.$transaction(async (tx) => {
@@ -349,9 +376,23 @@ export async function setExerciseLog(args: {
       });
     }
 
-    if (changeSummary) {
+    if (pendingChange) {
+      const { changeType, after } = pendingChange;
       await tx.exerciseChange.create({
-        data: { taskId, exerciseId, exerciseName: exercise.name, summary: changeSummary },
+        data: {
+          taskId,
+          exerciseId,
+          exerciseName: exercise.name,
+          changeType,
+          sets: after.sets,
+          reps: after.reps,
+          durationSec: after.durationSec,
+          load: after.load,
+          loadUnit: after.load != null ? after.loadUnit : null,
+          localDate,
+          actorUserId,
+          source,
+        },
       });
     }
 

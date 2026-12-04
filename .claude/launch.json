@@ -4,7 +4,13 @@
     {
       "name": "dev",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev", "--", "-p", "3001"],
+      "runtimeArgs": [
+        "run",
+        "dev",
+        "--",
+        "-p",
+        "3001"
+      ],
       "port": 3001,
       "env": {
         "AUTH_URL": "http://localhost:3001",
@@ -14,8 +20,26 @@
     {
       "name": "dev-3000",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev"],
+      "runtimeArgs": [
+        "run",
+        "dev"
+      ],
       "port": 3000
+    },
+    {
+      "name": "prod-3001",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "start",
+        "--",
+        "-p",
+        "3001"
+      ],
+      "port": 3001,
+      "env": {
+        "AUTH_URL": "http://localhost:3001",
+        "NEXT_PUBLIC_APP_URL": "http://localhost:3001"
+      }
     }
   ]
 }

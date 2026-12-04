@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { revokeAssistantAction } from "@/app/(app)/configuracoes/actions";
+import { revokeAssistantAction } from "@/app/(app)/settings/actions";
 
 export interface AiConnectionDTO {
   clientId: string;

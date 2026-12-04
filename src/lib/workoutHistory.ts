@@ -1,13 +1,20 @@
 /**
  * Histórico de uma série de exercícios (server-only) — usado pela ferramenta
- * MCP `get_workout_history`. Lê os SNAPSHOTS de ExerciseLog (valores
- * realmente executados) e o histórico textual de alterações (ExerciseChange).
+ * MCP `get_workout_history` e pela aba Treinos em `/people/[id]`. Lê os
+ * SNAPSHOTS de ExerciseLog (valores realmente executados) e o histórico
+ * estruturado de alterações (ExerciseChange).
  */
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 
 import { exerciseToDTO, type TaskExerciseDTO } from "./dto";
 import { DEFAULT_TZ, addDays, dateInTZ } from "./domain/schedule";
 import { clampStatsRange } from "./domain/stats";
+import {
+  isChangeSource,
+  isExerciseChangeType,
+  type ChangeSource,
+  type ExerciseChangeType,
+} from "./domain/workout";
 import { prisma } from "./prisma";
 
 export interface WorkoutSessionExercise {
@@ -33,7 +40,16 @@ export interface WorkoutChange {
   at: string; // "YYYY-MM-DD HH:mm" no fuso do usuário
   exerciseId: string | null;
   exerciseName: string;
-  summary: string;
+  changeType: ExerciseChangeType;
+  sets: number | null;
+  reps: number | null;
+  durationSec: number | null;
+  load: number | null;
+  loadUnit: string | null;
+  localDate: string | null;
+  actorUserId: string | null;
+  actorName: string | null;
+  source: ChangeSource;
 }
 
 export interface WorkoutHistory {
@@ -82,6 +98,7 @@ export async function getWorkoutHistory(
     prisma.completion.findMany({ where: { taskId, localDate: { gte: range.from, lte: range.to } } }),
     prisma.exerciseChange.findMany({
       where: { taskId, createdAt: { gte: rangeStartUtc, lt: rangeEndExclusiveUtc } },
+      include: { actor: { select: { name: true, email: true } } },
       orderBy: { createdAt: "desc" },
     }),
   ]);
@@ -131,7 +148,16 @@ export async function getWorkoutHistory(
         at: formatInTimeZone(c.createdAt, tz, "yyyy-MM-dd HH:mm"),
         exerciseId: c.exerciseId,
         exerciseName: c.exerciseName,
-        summary: c.summary,
+        changeType: isExerciseChangeType(c.changeType) ? c.changeType : "PLAN_EDIT",
+        sets: c.sets,
+        reps: c.reps,
+        durationSec: c.durationSec,
+        load: c.load,
+        loadUnit: c.loadUnit,
+        localDate: c.localDate,
+        actorUserId: c.actorUserId,
+        actorName: c.actor ? (c.actor.name ?? c.actor.email) : null,
+        source: isChangeSource(c.source) ? c.source : "UI",
       })),
     },
   };

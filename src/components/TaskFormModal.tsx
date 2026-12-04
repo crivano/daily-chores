@@ -1,11 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { TaskDTO } from "@/lib/dto";
 import { validateMealPlan } from "@/lib/domain/meal";
 import type { TaskState } from "@/lib/domain/states";
-import { WEEKDAY_LABELS, formatOffset, gapMinutes } from "@/lib/format";
+import { WEEKDAY_LABELS } from "@/lib/format";
 import { KIND_FIXED_STATES, TASK_KINDS, TASK_KIND_LABELS, type TaskKind } from "@/lib/domain/taskKind";
 import {
   ExerciseListEditor,
@@ -25,32 +25,21 @@ import { STATUS_COLORS, STATUS_ORDER } from "./statsColors";
 
 interface Props {
   task: TaskDTO | null; // null = nova tarefa
-  tasks: TaskDTO[];
   onClose: () => void;
+  apiBase?: string;
+  allowedKinds?: TaskKind[];
+  onMutated?: () => void;
 }
 
-/** Assinatura de recorrência — âncoras precisam ter a mesma. */
-function signatureOf(t: { scheduleType: string; weekdays: number[]; monthDay: number | null }): string {
-  if (t.scheduleType === "MONTHLY") return `M:${t.monthDay ?? "?"}`;
-  return `W:${[...t.weekdays].sort((a, b) => a - b).join(",")}`;
-}
-
-/** true se `candidate` é descendente de `self` (criaria ciclo). */
-function isDescendantOf(candidate: TaskDTO, selfId: string | null, byId: Map<string, TaskDTO>): boolean {
-  if (!selfId) return false;
-  let cur: TaskDTO | undefined = candidate;
-  let depth = 0;
-  while (cur && depth < 50) {
-    if (cur.id === selfId) return true;
-    cur = cur.anchorId ? byId.get(cur.anchorId) : undefined;
-    depth += 1;
-  }
-  return false;
-}
-
-export function TaskFormModal({ task, tasks, onClose }: Props) {
+export function TaskFormModal({
+  task,
+  onClose,
+  apiBase = "/api/tasks",
+  allowedKinds,
+  onMutated,
+}: Props) {
   const router = useRouter();
-  const byId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
+  const availableKinds = allowedKinds?.length ? allowedKinds : [...TASK_KINDS];
 
   const [name, setName] = useState(task?.name ?? "");
   const [scheduleType, setScheduleType] = useState<"WEEKLY" | "MONTHLY">(task?.scheduleType ?? "WEEKLY");
@@ -58,8 +47,6 @@ export function TaskFormModal({ task, tasks, onClose }: Props) {
   const [monthDay, setMonthDay] = useState(task?.monthDay ?? 1);
   const [hasTime, setHasTime] = useState(task ? task.time != null : true);
   const [time, setTime] = useState(task?.time ?? "08:00");
-  const [anchorId, setAnchorId] = useState(task?.anchorId ?? "");
-  const [offsetMinutes, setOffsetMinutes] = useState(String(task?.offsetMinutes ?? 15));
   // Estados que a tarefa aceita ao ser marcada. Nova tarefa nasce só com
   // "Feito" (o clássico check); tarefa sem restrição salva (null/legado) abre
   // com todos. O servidor grava [] = sem restrição; aqui sempre enviamos o
@@ -70,7 +57,7 @@ export function TaskFormModal({ task, tasks, onClose }: Props) {
   const [allowedStates, setAllowedStates] = useState<TaskState[]>(
     task ? (task.allowedStates ?? [...STATUS_ORDER]) : ["DONE"],
   );
-  const [kind, setKind] = useState<TaskKind>(task?.kind ?? "SIMPLE");
+  const [kind, setKind] = useState<TaskKind>(task?.kind ?? availableKinds[0]);
   const fixedStates = KIND_FIXED_STATES[kind];
   const [exercises, setExercises] = useState<ExerciseDraft[]>(() =>
     task?.exercises.length ? task.exercises.map(draftFromDTO) : [emptyDraft()],
@@ -80,32 +67,6 @@ export function TaskFormModal({ task, tasks, onClose }: Props) {
   );
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-
-  const selfSignature =
-    scheduleType === "MONTHLY" ? `M:${monthDay}` : `W:${[...weekdays].sort((a, b) => a - b).join(",")}`;
-
-  // Candidatas a âncora: ativas, mesma recorrência, fora da própria subárvore.
-  // Com hora → âncora precisa ter hora; sem hora → qualquer tarefa da cadeia.
-  const anchorCandidates = useMemo(
-    () =>
-      tasks.filter(
-        (t) =>
-          t.active &&
-          t.id !== task?.id &&
-          !isDescendantOf(t, task?.id ?? null, byId) &&
-          signatureOf(t) === selfSignature &&
-          (hasTime ? t.time != null : true),
-      ),
-    [tasks, task, byId, selfSignature, hasTime],
-  );
-
-  const selectedAnchor = anchorId ? byId.get(anchorId) : null;
-  const gap =
-    hasTime && selectedAnchor?.time && time
-      ? gapMinutes(time, selectedAnchor.time)
-      : null;
-  const gapLabel =
-    gap == null ? null : gap === 0 ? "mesmo horário" : formatOffset(gap);
 
   function toggleWeekday(day: number) {
     setWeekdays((prev) => (prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]));
@@ -122,9 +83,6 @@ export function TaskFormModal({ task, tasks, onClose }: Props) {
     if (!name.trim()) return setError("Informe o nome da tarefa.");
     if (scheduleType === "WEEKLY" && weekdays.length === 0) return setError("Selecione pelo menos um dia da semana.");
     if (scheduleType === "MONTHLY" && (monthDay < 1 || monthDay > 31)) return setError("Dia do mês deve estar entre 1 e 31.");
-    if (!hasTime && anchorId && (!offsetMinutes || Number(offsetMinutes) < 0)) {
-      return setError("Informe o offset em minutos (≥ 0).");
-    }
     if (!fixedStates && allowedStates.length === 0) {
       return setError("Selecione pelo menos um estado de marcação.");
     }
@@ -148,14 +106,12 @@ export function TaskFormModal({ task, tasks, onClose }: Props) {
       scheduleType,
       ...(scheduleType === "WEEKLY" ? { weekdays: [...weekdays].sort((a, b) => a - b) } : { monthDay }),
       time: hasTime ? time : null,
-      anchorTaskId: anchorId || null,
-      offsetMinutes: !hasTime && anchorId ? Number(offsetMinutes) : null,
       ...(fixedStates ? {} : { allowedStates }),
     };
 
     setSaving(true);
     try {
-      const res = await fetch(task ? `/api/tasks/${task.id}` : "/api/tasks", {
+      const res = await fetch(task ? `${apiBase}/${task.id}` : apiBase, {
         method: task ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -164,7 +120,8 @@ export function TaskFormModal({ task, tasks, onClose }: Props) {
         const data = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(data.error ?? "Falha ao salvar.");
       }
-      router.refresh();
+      if (onMutated) onMutated();
+      else router.refresh();
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao salvar.");
@@ -212,8 +169,18 @@ export function TaskFormModal({ task, tasks, onClose }: Props) {
 
             <div>
               <span className={label}>Tipo</span>
-              <div className="grid grid-cols-4 gap-2">
-                {TASK_KINDS.map((value) => (
+              <div
+                className={`grid gap-2 ${
+                  availableKinds.length === 1
+                    ? "grid-cols-1"
+                    : availableKinds.length === 2
+                      ? "grid-cols-2"
+                      : availableKinds.length === 3
+                        ? "grid-cols-3"
+                        : "grid-cols-4"
+                }`}
+              >
+                {availableKinds.map((value) => (
                   <button
                     key={value}
                     type="button"
@@ -325,71 +292,12 @@ export function TaskFormModal({ task, tasks, onClose }: Props) {
                     type="checkbox"
                     className="h-5 w-5 accent-indigo-600"
                     checked={!hasTime}
-                    onChange={(e) => {
-                      setHasTime(!e.target.checked);
-                      setAnchorId("");
-                    }}
+                    onChange={(e) => setHasTime(!e.target.checked)}
                   />
                   Sem hora fixa
                 </label>
               </div>
             </div>
-
-            {hasTime ? (
-              <div>
-                <label htmlFor="anchor-timed" className={label}>Relativa a (opcional)</label>
-                <select
-                  id="anchor-timed"
-                  className={input}
-                  value={anchorId}
-                  onChange={(e) => setAnchorId(e.target.value)}
-                >
-                  <option value="">— nenhuma (horário fixo) —</option>
-                  {anchorCandidates.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name} ({t.time})
-                    </option>
-                  ))}
-                </select>
-                <p className="mt-1.5 text-xs text-zinc-500 dark:text-zinc-400">
-                  {selectedAnchor?.time && gapLabel
-                    ? `Mantém o gap nominal: ${gapLabel} em relação a ${selectedAnchor.name}. Marcar a âncora atrasada/adiantada desloca esta junto.`
-                    : "O intervalo nominal entre as duas é preservado quando a âncora é concluída fora da hora."}
-                </p>
-              </div>
-            ) : (
-              <div className="flex flex-col gap-4">
-                <div>
-                  <label htmlFor="anchor-timeless" className={label}>Após a tarefa (opcional)</label>
-                  <select
-                    id="anchor-timeless"
-                    className={input}
-                    value={anchorId}
-                    onChange={(e) => setAnchorId(e.target.value)}
-                  >
-                    <option value="">— nenhuma (sem alarme) —</option>
-                    {anchorCandidates.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                {anchorId && (
-                  <div>
-                    <label htmlFor="offset" className={label}>Minutos após a conclusão</label>
-                    <input
-                      id="offset"
-                      type="number"
-                      min={0}
-                      className={`${input} w-28`}
-                      value={offsetMinutes}
-                      onChange={(e) => setOffsetMinutes(e.target.value)}
-                    />
-                  </div>
-                )}
-              </div>
-            )}
 
             <div>
               <span className={label}>Estados permitidos</span>

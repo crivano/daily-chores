@@ -12,6 +12,7 @@ const PUBLIC_PATHS = ["/login", "/manifest.webmanifest", "/sw.js", "/favicon.ico
 function isPublic(pathname: string): boolean {
   return (
     PUBLIC_PATHS.includes(pathname) ||
+    pathname.startsWith("/invite/") ||
     pathname.startsWith("/api/auth") ||
     pathname.startsWith("/api/internal") ||
     pathname === "/api/mcp" ||

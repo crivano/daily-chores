@@ -4,17 +4,18 @@
  * usuário do token OAuth (factory por requisição, sem estado entre chamadas).
  *
  * As ferramentas NÃO reimplementam regra nenhuma: delegam aos mesmos
- * serviços das rotas REST (taskService, completions, exercises, day, stats),
- * que por sua vez chamam lib/domain/ — inclusive o re-sync dos alarmes.
+ * serviços das rotas REST (taskService, completions, exercises, day, stats,
+ * access), que por sua vez chamam lib/domain/ — inclusive o re-sync dos alarmes.
  */
 import { McpServer, type CallToolResult } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
+import { listIncomingPeopleAccess, resolvePersonAccess } from "../access";
 import { setCompletion } from "../completions";
 import { getDayPayload } from "../day";
 import { DEFAULT_TZ, dateInTZ } from "../domain/schedule";
-import { buildTaskDTOs, compareTaskDTOs } from "../dto";
-import { TASK_KINDS } from "../domain/taskKind";
+import { TASK_KINDS, type TaskKind } from "../domain/taskKind";
+import { buildScopedTaskDTOs, buildTaskDTOs, compareTaskDTOs } from "../dto";
 import { setExerciseLog } from "../exercises";
 import { prisma } from "../prisma";
 import {
@@ -30,19 +31,25 @@ import { getStatsPayload } from "../stats";
 import { createTask, deleteTask, updateTask } from "../taskService";
 import { getWorkoutHistory } from "../workoutHistory";
 
-const INSTRUCTIONS = `Daily Chores é o app de rotinas diárias do usuário (UI em pt-BR). Converse com ele em português.
+const BASE_INSTRUCTIONS = `Daily Chores é o app de rotinas diárias do usuário (UI em pt-BR). Converse com ele em português.
 
 Conceitos:
-- Tarefa recorrente: scheduleType "WEEKLY" (weekdays: 0=domingo … 6=sábado) ou "MONTHLY" (monthDay 1..31; meses sem o dia não ocorrem). time "HH:mm" opcional (sem hora = tarefa sem horário fixo). Notificação push no horário.
-- Tarefa relativa: anchorTaskId aponta para outra tarefa. Com time, a âncora também precisa ter hora e o atraso da âncora desloca a dependente. Sem time, offsetMinutes (≥ 0) é obrigatório: notifica X min após a âncora ser concluída. A cadeia inteira precisa ter a mesma recorrência; ciclos são proibidos; não dá para excluir uma âncora com dependentes.
+- Tarefa recorrente: scheduleType "WEEKLY" (weekdays: 0=domingo … 6=sábado) ou "MONTHLY" (monthDay 1..31; meses sem o dia não ocorrem). time "HH:mm" opcional (null = tarefa sem horário fixo). Tarefas com hora disparam notificação push no horário.
 - Estados do dia: NONE (não marcado), DONE (feito), CANCELLED (cancelado — silencia mas não conta), HAPPY/INDIFFERENT/SAD (feito com humor), BOMB (falha registrada, ex.: estourou a dieta). allowedStates restringe os estados marcáveis (null/[] = todos) — só é configurável em tarefas SIMPLE. Os demais tipos têm estados FIXOS (o allowedStates enviado é ignorado): MEDICATION e WORKOUT = DONE/CANCELLED; MEAL = DONE/CANCELLED/HAPPY/INDIFFERENT/SAD/BOMB.
 - Remédios: kind "MEDICATION" — tarefa comum (tomou = DONE, não vai tomar = CANCELLED).
-- Séries de exercícios: kind "WORKOUT" com lista de exercícios (sets, reps, durationSec, load + loadUnit kg|lb, restSec, notes). Marcar o último exercício do dia conclui a tarefa automaticamente. Ajustar valores de um exercício NÃO marcado no dia muda o plano dos próximos treinos; de um exercício marcado, corrige só o registro daquele dia (vale para qualquer data). Todas as alterações feitas nos exercícios (cadastro ou ajustes no dia) ficam registradas com data/hora em get_workout_history (campo changes).
+- Séries de exercícios: kind "WORKOUT" com lista de exercícios (sets, reps, durationSec, load + loadUnit kg|lb, restSec, notes). Marcar o último exercício do dia conclui a tarefa automaticamente. Ajustar valores de um exercício NÃO marcado no dia muda o plano dos próximos treinos; de um exercício marcado, corrige só o registro daquele dia (vale para qualquer data). Todas as alterações feitas nos exercícios (cadastro ou ajustes no dia) ficam registradas de forma estruturada em get_workout_history (campo changes: changeType, sets, reps, durationSec, load, loadUnit, localDate, actorUserId, actorName, source UI|MCP).
 - Refeições (cardápio): kind "MEAL" com mealPlan para consulta rápida no dia. Estrutura: options (≥ 1 variação, ex.: Jantar "Comida" e "Opção lanche"; name obrigatório quando há ≥ 2 variações), cada uma com items (food, quantity opcional, substitutions[] com food + quantity opcional) e notes opcional; além de notes gerais opcionais no mealPlan. Na tela Hoje o usuário abre o cardápio para consultar opções/substituições e marca o estado da tarefa normalmente.
 - Lista de compras: dividida por locais configuráveis (ex.: Supermercado, Feira). Cada local mantém itens persistentes separados entre não marcados (checked=false → a comprar) e marcados (checked=true → já comprados/em casa). Quando um item acaba, basta desmarcá-lo (ou re-adicioná-lo com add_shopping_item) para voltar para "a comprar".
 - Datas são "YYYY-MM-DD" no fuso do usuário; marcações valem para dias passados (correção) e futuros (adiantar). list_tasks e get_day informam a data de hoje.
 
 Boas práticas: consulte list_tasks (ou get_shopping_list para compras) antes de criar/alterar (para obter ids e evitar duplicatas); confirme com o usuário antes de excluir tarefas/locais/itens; em update_task com exercises, envie a lista COMPLETA (com o id dos exercícios mantidos — omitidos são arquivados).`;
+
+const PEOPLE_INSTRUCTIONS = `
+
+Acompanhamento de outras pessoas (profissional):
+- Você tem acesso compartilhado a outras pessoas (pacientes/alunos). Use list_people para listar personId, nome, e-mail e scopes autorizados ("MEAL" para refeições/nutrição, "WORKOUT" para treinos/personal).
+- Para consultar ou alterar refeições/treinos de uma pessoa acompanhada, passe o parâmetro opcional personId em list_tasks, get_day, get_stats, get_workout_history, create_task, update_task, delete_task, set_task_state ou log_exercise.
+- Omitir personId opera na sua própria conta. Com personId, leitura e escrita ficam restritas exclusivamente aos tipos autorizados em scopes (ex.: só MEAL e/ou só WORKOUT).`;
 
 const STATE_VALUES = ["DONE", "CANCELLED", "HAPPY", "INDIFFERENT", "SAD", "BOMB"] as const;
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
@@ -97,8 +104,6 @@ const taskFields = {
   weekdays: z.array(z.number().int().min(0).max(6)).describe("WEEKLY: dias da semana, 0=domingo … 6=sábado."),
   monthDay: z.number().int().min(1).max(31).nullable().describe("MONTHLY: dia do mês."),
   time: TIME.nullable().describe("Horário fixo HH:mm; null = sem hora."),
-  anchorTaskId: z.string().nullable().describe("Id da tarefa âncora (tarefa relativa); null = independente."),
-  offsetMinutes: z.number().int().min(0).nullable().describe("Relativa sem hora: minutos após a âncora ser concluída."),
   allowedStates: z.array(z.enum(STATE_VALUES)).nullable().describe("Estados marcáveis (só kind SIMPLE); null ou [] = todos. Ignorado nos demais tipos, que têm estados fixos."),
   active: z.boolean().describe("false desativa (sem notificações) sem excluir."),
   kind: z.enum(TASK_KINDS).describe("SIMPLE = tarefa comum; MEDICATION = remédio; WORKOUT = série de exercícios (exige exercises); MEAL = refeição com cardápio (exige mealPlan)."),
@@ -108,21 +113,13 @@ const taskFields = {
   mealPlan: mealPlanSchema.describe("Cardápio COMPLETO da refeição (usado quando kind = MEAL)."),
 };
 
-// Criação: só nome e recorrência são obrigatórios; patch: tudo opcional + taskId.
-const createSchema = z.object(taskFields).partial().required({ name: true, scheduleType: true });
-const updateSchema = z
-  .object(taskFields)
-  .partial()
-  .extend({ taskId: z.string().describe("Id da tarefa.") });
-
 function json(data: unknown): CallToolResult {
   // JSON compacto: indentação só gastaria contexto do modelo.
   return { content: [{ type: "text", text: JSON.stringify(data) }] };
 }
 
-function fail(message: string, extra?: string[]): CallToolResult {
-  const text = extra?.length ? `${message}\n${extra.map((n) => `- ${n}`).join("\n")}` : message;
-  return { content: [{ type: "text", text }], isError: true };
+function fail(message: string): CallToolResult {
+  return { content: [{ type: "text", text: message }], isError: true };
 }
 
 async function todayFor(userId: string) {
@@ -131,11 +128,60 @@ async function todayFor(userId: string) {
   return { timezone, today: dateInTZ(new Date(), timezone) };
 }
 
-export function buildMcpServer(userId: string): McpServer {
+export async function buildMcpServer(userId: string): Promise<McpServer> {
+  const incoming = await listIncomingPeopleAccess(userId);
+  const hasPeople = incoming.length > 0;
+
   const server = new McpServer(
     { name: "daily-chores", title: "Daily Chores", version: "1.0.0" },
-    { instructions: INSTRUCTIONS },
+    { instructions: hasPeople ? BASE_INSTRUCTIONS + PEOPLE_INSTRUCTIONS : BASE_INSTRUCTIONS },
   );
+
+  const personIdField = hasPeople
+    ? {
+        personId: z
+          .string()
+          .optional()
+          .describe("Id de uma pessoa acompanhada (de list_people). Omita para atuar na sua própria conta."),
+      }
+    : {};
+
+  type TargetResult =
+    | { ok: true; targetUserId: string; allowedKinds?: TaskKind[] }
+    | { ok: false; message: string };
+
+  async function resolveTarget(personId?: string): Promise<TargetResult> {
+    if (!personId) return { ok: true, targetUserId: userId };
+    const access = await resolvePersonAccess(userId, personId);
+    if (!access) return { ok: false, message: "Pessoa não encontrada ou sem permissão de acesso." };
+    return { ok: true, targetUserId: access.personId, allowedKinds: access.allowedKinds };
+  }
+
+  // ---------------- pessoas acompanhadas ----------------
+
+  if (hasPeople) {
+    server.registerTool(
+      "list_people",
+      {
+        title: "Listar pessoas acompanhadas",
+        description:
+          "Lista as pessoas que compartilharam acesso com você (pacientes/alunos), com personId, nome, e-mail e scopes permitidos (MEAL e/ou WORKOUT).",
+        inputSchema: z.object({}),
+        annotations: { readOnlyHint: true, openWorldHint: false },
+      },
+      async () => {
+        const fresh = await listIncomingPeopleAccess(userId);
+        return json({
+          people: fresh.map((p) => ({
+            personId: p.personId,
+            name: p.owner.name,
+            email: p.owner.email,
+            scopes: p.scopes,
+          })),
+        });
+      },
+    );
+  }
 
   // ---------------- leitura ----------------
 
@@ -144,16 +190,25 @@ export function buildMcpServer(userId: string): McpServer {
     {
       title: "Listar tarefas",
       description:
-        "Lista todas as tarefas cadastradas (ativas e inativas) com recorrência, horário, âncora, estados permitidos, exercícios das séries e cardápios das refeições. Também informa o fuso e a data de hoje.",
-      inputSchema: z.object({}),
+        "Lista todas as tarefas cadastradas (ativas e inativas) com recorrência, horário, estados permitidos, exercícios das séries e cardápios das refeições. Também informa o fuso e a data de hoje.",
+      inputSchema: z.object({ ...personIdField }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    async () => {
+    async (args) => {
+      const target = await resolveTarget((args as { personId?: string }).personId);
+      if (!target.ok) return fail(target.message);
+
       const tasks = await prisma.task.findMany({
-        where: { userId },
+        where: {
+          userId: target.targetUserId,
+          ...(target.allowedKinds ? { kind: { in: target.allowedKinds } } : {}),
+        },
         include: { exercises: { where: { archivedAt: null }, orderBy: { position: "asc" } } },
       });
-      return json({ ...(await todayFor(userId)), tasks: buildTaskDTOs(tasks).sort(compareTaskDTOs) });
+      const dtos = target.allowedKinds
+        ? buildScopedTaskDTOs(tasks, target.allowedKinds)
+        : buildTaskDTOs(tasks);
+      return json({ ...(await todayFor(target.targetUserId)), tasks: dtos.sort(compareTaskDTOs) });
     },
   );
 
@@ -163,10 +218,24 @@ export function buildMcpServer(userId: string): McpServer {
       title: "Ver o dia",
       description:
         "Tarefas devidas em um dia (hoje por padrão) com o estado de cada uma, horários previstos/executados, progresso, exercícios das séries e cardápios das refeições.",
-      inputSchema: z.object({ date: DATE.optional().describe("Dia YYYY-MM-DD (padrão: hoje; passado ou futuro).") }),
+      inputSchema: z.object({
+        date: DATE.optional().describe("Dia YYYY-MM-DD (padrão: hoje; passado ou futuro)."),
+        ...personIdField,
+      }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    async ({ date }) => json(await getDayPayload(userId, date ?? null)),
+    async (args) => {
+      const { date, personId } = args as { date?: string; personId?: string };
+      const target = await resolveTarget(personId);
+      if (!target.ok) return fail(target.message);
+      return json(
+        await getDayPayload(
+          target.targetUserId,
+          date ?? null,
+          target.allowedKinds ? { allowedKinds: target.allowedKinds } : undefined,
+        ),
+      );
+    },
   );
 
   server.registerTool(
@@ -178,10 +247,23 @@ export function buildMcpServer(userId: string): McpServer {
       inputSchema: z.object({
         from: DATE.optional().describe("Início YYYY-MM-DD (inclusive)."),
         to: DATE.optional().describe("Fim YYYY-MM-DD (inclusive; padrão hoje)."),
+        ...personIdField,
       }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    async ({ from, to }) => json(await getStatsPayload(userId, from ?? null, to ?? null)),
+    async (args) => {
+      const { from, to, personId } = args as { from?: string; to?: string; personId?: string };
+      const target = await resolveTarget(personId);
+      if (!target.ok) return fail(target.message);
+      return json(
+        await getStatsPayload(
+          target.targetUserId,
+          from ?? null,
+          to ?? null,
+          target.allowedKinds ? { allowedKinds: target.allowedKinds } : undefined,
+        ),
+      );
+    },
   );
 
   server.registerTool(
@@ -189,21 +271,43 @@ export function buildMcpServer(userId: string): McpServer {
     {
       title: "Histórico do treino",
       description:
-        "Plano atual de uma série de exercícios (kind WORKOUT), histórico do que foi realmente executado em cada dia (séries, reps, carga, hora) e histórico textual das alterações feitas nos exercícios (campo changes: data/hora e o que mudou). Padrão: últimos 30 dias.",
+        "Plano atual de uma série de exercícios (kind WORKOUT), histórico do que foi realmente executado em cada dia (séries, reps, carga, hora) e histórico estruturado das alterações feitas nos exercícios (campo changes: changeType, sets, reps, durationSec, load, loadUnit, localDate, actorUserId, actorName e source UI|MCP). Padrão: últimos 30 dias.",
       inputSchema: z.object({
         taskId: z.string().describe("Id da tarefa WORKOUT."),
         from: DATE.optional(),
         to: DATE.optional(),
+        ...personIdField,
       }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    async ({ taskId, from, to }) => {
-      const r = await getWorkoutHistory(userId, taskId, from ?? null, to ?? null);
+    async (args) => {
+      const { taskId, from, to, personId } = args as {
+        taskId: string;
+        from?: string;
+        to?: string;
+        personId?: string;
+      };
+      const target = await resolveTarget(personId);
+      if (!target.ok) return fail(target.message);
+      if (target.allowedKinds && !target.allowedKinds.includes("WORKOUT")) {
+        return fail("Sem permissão para acessar treinos desta pessoa.");
+      }
+      const r = await getWorkoutHistory(target.targetUserId, taskId, from ?? null, to ?? null);
       return r.ok ? json(r.data) : fail(r.message);
     },
   );
 
   // ---------------- cadastro ----------------
+
+  // Criação: só nome e recorrência são obrigatórios; patch: tudo opcional + taskId.
+  const createSchema = z
+    .object({ ...taskFields, ...personIdField })
+    .partial()
+    .required({ name: true, scheduleType: true });
+  const updateSchema = z
+    .object({ ...taskFields, ...personIdField })
+    .partial()
+    .extend({ taskId: z.string().describe("Id da tarefa.") });
 
   server.registerTool(
     "create_task",
@@ -214,8 +318,15 @@ export function buildMcpServer(userId: string): McpServer {
       inputSchema: createSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    async (args) => {
-      const r = await createTask(userId, args);
+    async (rawArgs) => {
+      const { personId, ...args } = rawArgs as Record<string, unknown> & { personId?: string };
+      const target = await resolveTarget(personId);
+      if (!target.ok) return fail(target.message);
+      const r = await createTask(
+        target.targetUserId,
+        args,
+        target.allowedKinds ? { allowedKinds: target.allowedKinds } : undefined,
+      );
       return r.ok ? json({ created: r.data }) : fail(r.message);
     },
   );
@@ -229,8 +340,18 @@ export function buildMcpServer(userId: string): McpServer {
       inputSchema: updateSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    async ({ taskId, ...patch }) => {
-      const r = await updateTask(userId, taskId, patch);
+    async (rawArgs) => {
+      const { taskId, personId, ...patch } = rawArgs as Record<string, unknown> & {
+        taskId: string;
+        personId?: string;
+      };
+      const target = await resolveTarget(personId);
+      if (!target.ok) return fail(target.message);
+      const r = await updateTask(target.targetUserId, taskId, patch, {
+        ...(target.allowedKinds ? { allowedKinds: target.allowedKinds } : {}),
+        actorUserId: userId,
+        source: "MCP",
+      });
       return r.ok ? json({ updated: r.data }) : fail(r.message);
     },
   );
@@ -240,13 +361,20 @@ export function buildMcpServer(userId: string): McpServer {
     {
       title: "Excluir tarefa",
       description:
-        "Exclui a tarefa e todo o seu histórico de marcações (irreversível — prefira update_task com active=false para pausar). Bloqueado se outras tarefas a usam como âncora. Confirme com o usuário antes.",
-      inputSchema: z.object({ taskId: z.string() }),
+        "Exclui a tarefa e todo o seu histórico de marcações (irreversível — prefira update_task com active=false para pausar). Confirme com o usuário antes.",
+      inputSchema: z.object({ taskId: z.string(), ...personIdField }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
-    async ({ taskId }) => {
-      const r = await deleteTask(userId, taskId);
-      return r.ok ? json({ deleted: taskId }) : fail(r.message, r.dependents);
+    async (args) => {
+      const { taskId, personId } = args as { taskId: string; personId?: string };
+      const target = await resolveTarget(personId);
+      if (!target.ok) return fail(target.message);
+      const r = await deleteTask(
+        target.targetUserId,
+        taskId,
+        target.allowedKinds ? { allowedKinds: target.allowedKinds } : undefined,
+      );
+      return r.ok ? json({ deleted: taskId }) : fail(r.message);
     },
   );
 
@@ -263,12 +391,37 @@ export function buildMcpServer(userId: string): McpServer {
         state: z.enum(["NONE", ...STATE_VALUES]).optional().describe("Novo estado."),
         date: DATE.optional().describe("Dia YYYY-MM-DD (padrão hoje)."),
         time: TIME.optional().describe("Hora real da execução HH:mm (padrão: agora / nominal em dia passado)."),
+        ...personIdField,
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    async ({ taskId, state, date, time }) => {
-      const r = await setCompletion({ userId, taskId, status: state ?? null, time: time ?? null, date: date ?? null });
-      return r.ok ? json(await getDayPayload(userId, r.localDate)) : fail(r.message);
+    async (args) => {
+      const { taskId, state, date, time, personId } = args as {
+        taskId: string;
+        state?: "NONE" | (typeof STATE_VALUES)[number];
+        date?: string;
+        time?: string;
+        personId?: string;
+      };
+      const target = await resolveTarget(personId);
+      if (!target.ok) return fail(target.message);
+      const r = await setCompletion({
+        userId: target.targetUserId,
+        taskId,
+        status: state ?? null,
+        time: time ?? null,
+        date: date ?? null,
+        allowedKinds: target.allowedKinds,
+      });
+      return r.ok
+        ? json(
+            await getDayPayload(
+              target.targetUserId,
+              r.localDate,
+              target.allowedKinds ? { allowedKinds: target.allowedKinds } : undefined,
+            ),
+          )
+        : fail(r.message);
     },
   );
 
@@ -292,16 +445,43 @@ export function buildMcpServer(userId: string): McpServer {
           })
           .optional()
           .describe("Valores executados; só as chaves enviadas mudam (null limpa)."),
+        ...personIdField,
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    async ({ exerciseId, done, date, values }) => {
+    async (args) => {
+      const { exerciseId, done, date, values, personId } = args as {
+        exerciseId: string;
+        done?: boolean;
+        date?: string;
+        values?: Record<string, unknown>;
+        personId?: string;
+      };
+      const target = await resolveTarget(personId);
+      if (!target.ok) return fail(target.message);
       // Só as chaves presentes entram no patch (validateValuesPatch usa `key in raw`).
       const patch = values
         ? Object.fromEntries(Object.entries(values).filter(([, v]) => v !== undefined))
         : null;
-      const r = await setExerciseLog({ userId, exerciseId, date: date ?? null, done, values: patch });
-      return r.ok ? json(await getDayPayload(userId, r.localDate)) : fail(r.message);
+      const r = await setExerciseLog({
+        userId: target.targetUserId,
+        exerciseId,
+        date: date ?? null,
+        done,
+        values: patch,
+        allowedKinds: target.allowedKinds,
+        actorUserId: userId,
+        source: "MCP",
+      });
+      return r.ok
+        ? json(
+            await getDayPayload(
+              target.targetUserId,
+              r.localDate,
+              target.allowedKinds ? { allowedKinds: target.allowedKinds } : undefined,
+            ),
+          )
+        : fail(r.message);
     },
   );
 

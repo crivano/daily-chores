@@ -246,82 +246,65 @@ export function workoutCompletionAction(args: {
 }
 
 // ---------------------------------------------------------------------------
-// Histórico textual de alterações em exercícios (consumido pelo MCP)
+// Histórico estruturado de alterações em exercícios
 // ---------------------------------------------------------------------------
 
-const EMPTY_VAL = "—";
+export const EXERCISE_CHANGE_TYPES = [
+  "ADDED",
+  "PLAN_EDIT",
+  "DAY_ADJUST_PLAN",
+  "DAY_ADJUST_LOG",
+  "REMOVED",
+  "REORDERED",
+] as const;
+export type ExerciseChangeType = (typeof EXERCISE_CHANGE_TYPES)[number];
 
-function fmtInt(v: number | null): string {
-  return v == null ? EMPTY_VAL : String(v);
+export function isExerciseChangeType(v: unknown): v is ExerciseChangeType {
+  return typeof v === "string" && (EXERCISE_CHANGE_TYPES as readonly string[]).includes(v);
 }
 
-function fmtSec(v: number | null): string {
-  return v == null ? EMPTY_VAL : formatSeconds(v);
+export const EXERCISE_CHANGE_LABELS: Record<ExerciseChangeType, string> = {
+  ADDED: "Adicionado",
+  PLAN_EDIT: "Plano editado",
+  DAY_ADJUST_PLAN: "Ajuste no dia (virou plano)",
+  DAY_ADJUST_LOG: "Ajuste no registro do dia",
+  REMOVED: "Removido",
+  REORDERED: "Ordem alterada",
+};
+
+export const CHANGE_SOURCES = ["UI", "MCP"] as const;
+export type ChangeSource = (typeof CHANGE_SOURCES)[number];
+
+export function isChangeSource(v: unknown): v is ChangeSource {
+  return typeof v === "string" && (CHANGE_SOURCES as readonly string[]).includes(v);
 }
 
-function fmtLoad(load: number | null, unit: LoadUnit): string {
-  return load == null ? EMPTY_VAL : formatLoad(load, unit);
-}
-
-function fmtText(v: string | null): string {
-  return v == null ? EMPTY_VAL : `"${v}"`;
-}
+export const CHANGE_SOURCE_LABELS: Record<ChangeSource, string> = {
+  UI: "Interface",
+  MCP: "MCP",
+};
 
 /**
- * Lista de diferenças legíveis entre dois conjuntos de valores de execução
- * (séries, repetições, tempo, carga/unidade). Mudar só `loadUnit` quando ambas
- * as cargas são nulas é ignorado (não houve mudança efetiva de carga).
+ * true se houve mudança efetiva entre dois conjuntos de valores de execução.
+ * Mudar só `loadUnit` quando ambas as cargas são nulas é ignorado.
  */
-export function describeExerciseValuesDiff(prev: ExerciseValues, next: ExerciseValues): string[] {
-  const diffs: string[] = [];
-  if (prev.sets !== next.sets) diffs.push(`séries: ${fmtInt(prev.sets)} → ${fmtInt(next.sets)}`);
-  if (prev.reps !== next.reps) diffs.push(`repetições: ${fmtInt(prev.reps)} → ${fmtInt(next.reps)}`);
-  if (prev.durationSec !== next.durationSec) {
-    diffs.push(`tempo: ${fmtSec(prev.durationSec)} → ${fmtSec(next.durationSec)}`);
-  }
+export function exerciseValuesChanged(prev: ExerciseValues, next: ExerciseValues): boolean {
+  if (prev.sets !== next.sets) return true;
+  if (prev.reps !== next.reps) return true;
+  if (prev.durationSec !== next.durationSec) return true;
   const hasLoad = prev.load != null || next.load != null;
-  if (hasLoad && (prev.load !== next.load || prev.loadUnit !== next.loadUnit)) {
-    diffs.push(`carga: ${fmtLoad(prev.load, prev.loadUnit)} → ${fmtLoad(next.load, next.loadUnit)}`);
-  }
-  return diffs;
+  if (hasLoad && (prev.load !== next.load || prev.loadUnit !== next.loadUnit)) return true;
+  return false;
 }
 
-/** Diferenças legíveis de todos os campos editáveis de um exercício no cadastro. */
-export function describeExerciseDiff(prev: ExerciseSnapshot, next: ExerciseSnapshot): string[] {
-  const diffs: string[] = [];
-  if (prev.name !== next.name) diffs.push(`nome: ${fmtText(prev.name)} → ${fmtText(next.name)}`);
-  diffs.push(...describeExerciseValuesDiff(prev, next));
-  if (prev.restSec !== next.restSec) diffs.push(`descanso: ${fmtSec(prev.restSec)} → ${fmtSec(next.restSec)}`);
-  if (prev.notes !== next.notes) diffs.push(`observação: ${fmtText(prev.notes)} → ${fmtText(next.notes)}`);
-  return diffs;
-}
-
-/** Descrição textual de um exercício recém-adicionado a uma série existente. */
-export function describeExerciseAdded(ex: ExerciseSnapshot): string {
-  const details = [
-    exerciseSummary(ex) || null,
-    ex.restSec != null ? `descanso ${formatSeconds(ex.restSec)}` : null,
-    ex.notes ? `obs.: ${ex.notes}` : null,
-  ].filter(Boolean);
-  return details.length > 0 ? `Adicionado à série (${details.join("; ")})` : "Adicionado à série";
-}
-
-/** Descrição textual de um exercício removido (arquivado) de uma série. */
-export function describeExerciseRemoved(): string {
-  return "Removido da série";
-}
-
-/** Descrição textual de uma edição feita no cadastro da tarefa. */
-export function describePlanEdit(diffs: string[]): string {
-  return `Editado no cadastro: ${diffs.join("; ")}`;
-}
-
-/** Descrição textual de um ajuste feito na tela do dia (não marcado atualiza o plano). */
-export function describeDayValueAdjustment(diffs: string[], localDate: string, updatedPlan: boolean): string {
-  const prefix = updatedPlan
-    ? `Ajuste no treino de ${localDate} (plano atualizado)`
-    : `Ajuste no registro de ${localDate} (apenas neste dia)`;
-  return `${prefix}: ${diffs.join("; ")}`;
+/** true se algum campo editável de um exercício no cadastro mudou. */
+export function exerciseSnapshotChanged(prev: ExerciseSnapshot, next: ExerciseSnapshot): boolean {
+  return (
+    prev.name !== next.name ||
+    exerciseValuesChanged(prev, next) ||
+    prev.restSec !== next.restSec ||
+    prev.notes !== next.notes
+  );
 }
 
 /**

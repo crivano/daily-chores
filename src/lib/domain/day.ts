@@ -39,8 +39,7 @@ export interface DayTaskDTO {
   state: TaskState; // "NONE" quando sem Completion
   completedAt: string | null; // ISO UTC
   completedAtLabel: string | null; // "HH:mm" no fuso do usuário
-  timeLabel?: string; // "HH:mm" do horário previsto/efetivo (quando alarma)
-  note?: string; // "após {âncora}"
+  timeLabel?: string; // "HH:mm" do horário nominal
   allowedStates: TaskState[] | null; // estados marcáveis; null = sem restrição
   workout?: DayWorkoutDTO; // presente só em séries de exercícios
   mealPlan?: MealPlan; // presente só em refeições com cardápio

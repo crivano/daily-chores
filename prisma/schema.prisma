@@ -10,16 +10,53 @@ datasource db {
 }
 
 model User {
-  id            String             @id @default(cuid())
-  googleSub     String             @unique
-  email         String             @unique
-  name          String?
-  timezone      String? // IANA, ex.: America/Sao_Paulo
-  tasks          Task[]
-  subscriptions  PushSubscription[]
-  oauthGrants    OAuthGrant[]
-  shoppingPlaces ShoppingPlace[]
-  shoppingItems  ShoppingItem[]
+  id                 String             @id @default(cuid())
+  googleSub          String             @unique
+  email              String             @unique
+  name               String?
+  timezone           String? // IANA, ex.: America/Sao_Paulo
+  professionalScopes String[]           @default([])
+  tasks              Task[]
+  subscriptions      PushSubscription[]
+  oauthGrants        OAuthGrant[]
+  shoppingPlaces     ShoppingPlace[]
+  shoppingItems      ShoppingItem[]
+  sharedWithOthers   SharedAccess[]     @relation("AccessOwner")
+  sharedWithMe       SharedAccess[]     @relation("AccessGrantee")
+  accessInvites      AccessInvite[]
+  exerciseChanges    ExerciseChange[]   @relation("ExerciseChangeActor")
+}
+
+// Vínculo de acesso compartilhado (dono dos dados → profissional/convidado).
+// granteeUserId é preenchido no cadastro do vínculo se o usuário já existir,
+// ou no primeiro login Google com granteeEmail (auth-callbacks / listagem).
+model SharedAccess {
+  id            String   @id @default(cuid())
+  ownerId       String
+  owner         User     @relation("AccessOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  granteeEmail  String
+  granteeUserId String?
+  grantee       User?    @relation("AccessGrantee", fields: [granteeUserId], references: [id], onDelete: SetNull)
+  scopes        String[]
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([ownerId, granteeEmail])
+  @@index([granteeEmail])
+  @@index([granteeUserId])
+}
+
+// Link de indicação único por profissional para convidar pessoas; os escopos
+// disponíveis vêm dinamicamente de `creator.professionalScopes`.
+model AccessInvite {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  creatorId String
+  creator   User     @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  @@index([creatorId])
 }
 
 model Task {
@@ -33,10 +70,6 @@ model Task {
   weekdays      Int[] // 0=domingo … 6=sábado (JS getDay)
   monthDay      Int? // 1..31
   time          String? // "HH:mm", null = sem hora fixa
-  anchorId      String?
-  anchor        Task?        @relation("chain", fields: [anchorId], references: [id])
-  dependents    Task[]       @relation("chain")
-  offsetMinutes Int? // obrigatório se anchorId != null && time == null
   // Estados marcáveis da tarefa (Completion.status sem "NONE"): ARRAY vazio
   // = sem restrição, todos os estados (default; tarefas anteriores ao recurso).
   // "NONE" nunca entra — voltar a "não marcado" é sempre possível.
@@ -80,9 +113,8 @@ model Exercise {
   @@index([taskId])
 }
 
-// Histórico textual de alterações nos exercícios de uma série (edição no
-// cadastro ou ajuste durante o dia). Não aparece na UI; exposto via MCP
-// (`get_workout_history`) para a IA acompanhar os ajustes feitos nas séries.
+// Histórico estruturado de alterações nos exercícios de uma série (edição no
+// cadastro ou ajuste durante o dia), com autor e origem (UI ou MCP).
 model ExerciseChange {
   id           String    @id @default(cuid())
   taskId       String
@@ -90,10 +122,20 @@ model ExerciseChange {
   exerciseId   String?
   exercise     Exercise? @relation(fields: [exerciseId], references: [id], onDelete: SetNull)
   exerciseName String
-  summary      String
+  changeType   String // "ADDED" | "PLAN_EDIT" | "DAY_ADJUST_PLAN" | "DAY_ADJUST_LOG" | "REMOVED" | "REORDERED"
+  sets         Int?
+  reps         Int?
+  durationSec  Int?
+  load         Float?
+  loadUnit     String? // "kg" | "lb"
+  localDate    String? // "YYYY-MM-DD" quando ajuste no dia (DAY_ADJUST_*)
+  actorUserId  String?
+  actor        User?     @relation("ExerciseChangeActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+  source       String    @default("UI") // "UI" | "MCP"
   createdAt    DateTime  @default(now())
 
   @@index([taskId, createdAt])
+  @@index([actorUserId])
 }
 
 // Registro do exercício no dia: um checkbox por exercício. Guarda um SNAPSHOT
@@ -142,7 +184,7 @@ model AlarmDelivered {
   id          String   @id @default(cuid())
   taskId      String
   localDate   String
-  kind        String // "NOMINAL" | "SHIFTED"
+  kind        String // "NOMINAL"
   deliveredAt DateTime @default(now())
 
   @@unique([taskId, localDate, kind])

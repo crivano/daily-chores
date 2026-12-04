@@ -47,18 +47,32 @@ export async function signInCallback({ user, profile, account }: SignInParams): 
   const email = typeof user.email === "string" ? user.email.toLowerCase() : null;
   const name = typeof user.name === "string" ? user.name : null;
   if (!googleSub || !email) return false;
+  let dbUserId: string | null = null;
   try {
-    await prisma.user.upsert({
+    const saved = await prisma.user.upsert({
       where: { googleSub },
       update: { email, name },
       create: { googleSub, email, name },
     });
+    dbUserId = saved?.id ?? null;
   } catch {
     // Conflito de e-mail único: vincula o googleSub na conta de mesmo e-mail.
     try {
-      await prisma.user.update({ where: { email }, data: { googleSub } });
+      const updated = await prisma.user.update({ where: { email }, data: { googleSub } });
+      dbUserId = updated?.id ?? null;
     } catch {
       return false;
+    }
+  }
+  // Se alguém cadastrou esse e-mail antes do 1º login, vincula o granteeUserId.
+  if (dbUserId) {
+    try {
+      await prisma.sharedAccess.updateMany({
+        where: { granteeEmail: email, granteeUserId: null },
+        data: { granteeUserId: dbUserId },
+      });
+    } catch {
+      // Best-effort: listIncomingPeopleAccess também faz backfill preguiçoso.
     }
   }
   return true;

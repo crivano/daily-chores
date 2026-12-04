@@ -167,9 +167,6 @@ export function TaskRow({ task, onSetState, onSetTime, onMutateExercise }: Props
           <span className={`truncate font-medium ${meta.conclusive || task.state === "CANCELLED" ? "line-through" : ""}`}>
             {task.name}
           </span>
-          {task.note && (
-            <span className="truncate text-xs text-zinc-500 dark:text-zinc-400">{task.note}</span>
-          )}
           {workout && (
             <span className="flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
               <span className="tabular-nums">

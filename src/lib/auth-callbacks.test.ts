@@ -9,6 +9,9 @@ vi.mock("./prisma", () => ({
       upsert: vi.fn(),
       update: vi.fn(),
     },
+    sharedAccess: {
+      updateMany: vi.fn(),
+    },
   },
 }));
 
@@ -84,6 +87,10 @@ describe("signInCallback", () => {
       where: { googleSub: "g-sub" },
       update: { email: "a@b.com", name: "A" },
       create: { googleSub: "g-sub", email: "a@b.com", name: "A" },
+    });
+    expect(prisma.sharedAccess.updateMany).toHaveBeenCalledWith({
+      where: { granteeEmail: "a@b.com", granteeUserId: null },
+      data: { granteeUserId: "user-1" },
     });
   });
 

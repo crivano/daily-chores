@@ -1,19 +1,33 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { compareTaskDTOs, type TaskDTO } from "@/lib/dto";
 import { mealSummary } from "@/lib/domain/meal";
+import type { TaskKind } from "@/lib/domain/taskKind";
 import { recurrenceLabel, timeRuleLabel } from "@/lib/format";
 import { TaskFormModal } from "./TaskFormModal";
 
-export function TasksManager({ tasks }: { tasks: TaskDTO[] }) {
+interface TasksManagerProps {
+  tasks: TaskDTO[];
+  apiBase?: string;
+  allowedKinds?: TaskKind[];
+  onMutated?: () => void;
+  embedded?: boolean;
+}
+
+export function TasksManager({
+  tasks,
+  apiBase = "/api/tasks",
+  allowedKinds,
+  onMutated,
+  embedded = false,
+}: TasksManagerProps) {
   const router = useRouter();
   const [editing, setEditing] = useState<TaskDTO | "new" | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  const byId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
   const active = tasks.filter((t) => t.active).sort(compareTaskDTOs);
   const inactive = tasks.filter((t) => !t.active).sort(compareTaskDTOs);
 
@@ -22,16 +36,21 @@ export function TasksManager({ tasks }: { tasks: TaskDTO[] }) {
     setTimeout(() => setToast(null), 4000);
   }
 
+  function refresh() {
+    if (onMutated) onMutated();
+    else router.refresh();
+  }
+
   async function toggleActive(task: TaskDTO) {
     setBusyId(task.id);
     try {
-      const res = await fetch(`/api/tasks/${task.id}`, {
+      const res = await fetch(`${apiBase}/${task.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ active: !task.active }),
       });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? "Falha ao salvar.");
-      router.refresh();
+      refresh();
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Falha ao salvar.");
     } finally {
@@ -40,18 +59,14 @@ export function TasksManager({ tasks }: { tasks: TaskDTO[] }) {
   }
 
   async function remove(task: TaskDTO) {
-    if (task.dependents.length > 0) {
-      showToast(`Não é possível excluir: ${task.dependents.map((d) => d.name).join(", ")} é relativa a esta tarefa.`);
-      return;
-    }
     if (!window.confirm(`Excluir "${task.name}"?`)) return;
     setBusyId(task.id);
     try {
-      const res = await fetch(`/api/tasks/${task.id}`, { method: "DELETE" });
+      const res = await fetch(`${apiBase}/${task.id}`, { method: "DELETE" });
       if (!res.ok && res.status !== 204) {
         throw new Error((await res.json().catch(() => ({}))).error ?? "Falha ao excluir.");
       }
-      router.refresh();
+      refresh();
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Falha ao excluir.");
     } finally {
@@ -60,7 +75,6 @@ export function TasksManager({ tasks }: { tasks: TaskDTO[] }) {
   }
 
   function renderRow(task: TaskDTO) {
-    const anchorName = task.anchorId ? (byId.get(task.anchorId)?.name ?? null) : null;
     return (
       <li
         key={task.id}
@@ -71,7 +85,7 @@ export function TasksManager({ tasks }: { tasks: TaskDTO[] }) {
             {task.name}
           </p>
           <p className="mt-0.5 truncate text-xs text-zinc-500 dark:text-zinc-400">
-            {recurrenceLabel(task)} · {timeRuleLabel(task, anchorName)}
+            {recurrenceLabel(task)} · {timeRuleLabel(task)}
             {task.kind === "WORKOUT" &&
               ` · ${task.exercises.length} exercício${task.exercises.length === 1 ? "" : "s"}`}
             {task.kind === "MEAL" && task.mealPlan && ` · ${mealSummary(task.mealPlan)}`}
@@ -107,9 +121,9 @@ export function TasksManager({ tasks }: { tasks: TaskDTO[] }) {
           </button>
           <button
             type="button"
-            title={task.dependents.length > 0 ? "Bloqueado: há tarefas relativas a esta" : "Excluir"}
+            title="Excluir"
             aria-label="Excluir"
-            disabled={busyId === task.id || task.dependents.length > 0}
+            disabled={busyId === task.id}
             onClick={() => remove(task)}
             className="flex h-11 w-11 items-center justify-center rounded-xl text-zinc-400 transition hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-red-500/10"
           >
@@ -123,9 +137,15 @@ export function TasksManager({ tasks }: { tasks: TaskDTO[] }) {
   }
 
   return (
-    <main>
-      <header className="mb-6 flex items-center justify-between">
-        <h1 className="text-xl font-semibold tracking-tight">Tarefas</h1>
+    <div>
+      <div className={`${embedded ? "mb-4" : "mb-6"} flex items-center justify-between`}>
+        {embedded ? (
+          <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+            Cadastro ({tasks.length})
+          </span>
+        ) : (
+          <h1 className="text-xl font-semibold tracking-tight">Tarefas</h1>
+        )}
         <button
           type="button"
           onClick={() => setEditing("new")}
@@ -136,7 +156,7 @@ export function TasksManager({ tasks }: { tasks: TaskDTO[] }) {
           </svg>
           Nova
         </button>
-      </header>
+      </div>
 
       {tasks.length === 0 ? (
         <div className="flex flex-col items-center gap-3 rounded-2xl bg-white p-10 text-center shadow-sm dark:bg-zinc-800">
@@ -183,7 +203,9 @@ export function TasksManager({ tasks }: { tasks: TaskDTO[] }) {
       {editing && (
         <TaskFormModal
           task={editing === "new" ? null : editing}
-          tasks={tasks}
+          apiBase={apiBase}
+          allowedKinds={allowedKinds}
+          onMutated={onMutated}
           onClose={() => setEditing(null)}
         />
       )}
@@ -193,6 +215,6 @@ export function TasksManager({ tasks }: { tasks: TaskDTO[] }) {
           {toast}
         </div>
       )}
-    </main>
+    </div>
   );
 }

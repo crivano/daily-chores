@@ -32,6 +32,8 @@ export async function POST(req: Request) {
     date: typeof body?.date === "string" ? body.date : null,
     done: body?.done as boolean | undefined,
     values: (body?.values as Record<string, unknown> | null | undefined) ?? null,
+    actorUserId: userId,
+    source: "UI",
   });
   if (!result.ok) return Response.json({ error: result.message }, { status: result.status });
 

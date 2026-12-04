@@ -1,10 +1,11 @@
 /**
  * Mutações de tarefa (server-only) — compartilhadas pelas rotas REST
- * (/api/tasks) e pelo servidor MCP (/api/mcp). As regras continuam em
- * lib/tasks.ts (validação) e lib/exercises.ts (séries); aqui fica só a
- * orquestração: validar → gravar em transação → re-sincronizar alarmes.
+ * (/api/tasks, /api/people/[id]/tasks) e pelo servidor MCP (/api/mcp).
+ * As regras continuam em lib/tasks.ts (validação) e lib/exercises.ts (séries).
  */
 import type { Prisma } from "@/generated/prisma/client";
+import { isTaskKind, type TaskKind } from "./domain/taskKind";
+import type { ChangeSource } from "./domain/workout";
 import { taskToDTO, type TaskDTO } from "./dto";
 import { completeWorkoutAfterEdit, resolveExercisesInput, saveExercises } from "./exercises";
 import { resolveMealPlanInput } from "./meals";
@@ -12,14 +13,18 @@ import { prisma } from "./prisma";
 import { removeAllQueuedForTask, syncAlarms } from "./sync";
 import { validateTaskInput, type TaskInput } from "./tasks";
 
-export type ServiceFailure = { ok: false; status: number; message: string; dependents?: string[] };
+export type ServiceFailure = { ok: false; status: number; message: string };
 export type ServiceResult<T> = { ok: true; data: T } | ServiceFailure;
 
 type TaskBody = TaskInput & { exercises?: unknown; mealPlan?: unknown };
 
 /** Cria a tarefa (com exercícios se WORKOUT ou cardápio se MEAL). */
-export async function createTask(userId: string, body: TaskBody): Promise<ServiceResult<TaskDTO>> {
-  const result = await validateTaskInput(userId, body);
+export async function createTask(
+  userId: string,
+  body: TaskBody,
+  opts?: { allowedKinds?: readonly TaskKind[] },
+): Promise<ServiceResult<TaskDTO>> {
+  const result = validateTaskInput(body, undefined, opts);
   if (!result.ok) return result;
 
   // Série de exercícios: a lista completa vem junto (≥ 1 exercício).
@@ -43,15 +48,20 @@ export async function createTask(userId: string, body: TaskBody): Promise<Servic
   });
   await syncAlarms(task.id).catch((err) => console.error("[sync] pós-criação", err));
 
-  return { ok: true, data: taskToDTO(task, []) };
+  return { ok: true, data: taskToDTO(task) };
 }
 
 /** Patch da tarefa; `exercises` / `mealPlan` ausentes mantêm os atuais. */
-export async function updateTask(userId: string, id: string, body: TaskBody): Promise<ServiceResult<TaskDTO>> {
+export async function updateTask(
+  userId: string,
+  id: string,
+  body: TaskBody,
+  opts?: { allowedKinds?: readonly TaskKind[]; actorUserId?: string; source?: ChangeSource },
+): Promise<ServiceResult<TaskDTO>> {
   const task = await prisma.task.findUnique({ where: { id } });
   if (!task || task.userId !== userId) return { ok: false, status: 404, message: "Tarefa não encontrada." };
 
-  const result = await validateTaskInput(userId, body, task);
+  const result = validateTaskInput(body, task, opts);
   if (!result.ok) return result;
 
   const exercises = await resolveExercisesInput(result.data.kind, body.exercises, id);
@@ -60,10 +70,6 @@ export async function updateTask(userId: string, id: string, body: TaskBody): Pr
   const mealPlan = resolveMealPlanInput(result.data.kind, body.mealPlan, task.mealPlan);
   if (!mealPlan.ok) return mealPlan;
 
-  const dependents = await prisma.task.findMany({
-    where: { anchorId: id },
-    select: { id: true, name: true },
-  });
   const updated = await prisma.$transaction(async (tx) => {
     await tx.task.update({
       where: { id },
@@ -73,29 +79,31 @@ export async function updateTask(userId: string, id: string, body: TaskBody): Pr
       },
     });
     if (exercises.data) {
-      await saveExercises(tx, id, exercises.data, { recordChanges: true });
+      await saveExercises(tx, id, exercises.data, {
+        recordChanges: true,
+        actorUserId: opts?.actorUserId ?? userId,
+        source: opts?.source ?? "UI",
+      });
       await completeWorkoutAfterEdit(tx, id);
     }
     return tx.task.findUniqueOrThrow({ where: { id }, include: { exercises: true } });
   });
   await syncAlarms(id).catch((err) => console.error("[sync] pós-update", err));
 
-  return { ok: true, data: taskToDTO(updated, dependents) };
+  return { ok: true, data: taskToDTO(updated) };
 }
 
-/** Exclui a tarefa. Âncora com dependentes é bloqueada (409 com os nomes). */
-export async function deleteTask(userId: string, id: string): Promise<ServiceResult<null>> {
+/** Exclui a tarefa e seus alarmes/marcações. */
+export async function deleteTask(
+  userId: string,
+  id: string,
+  opts?: { allowedKinds?: readonly TaskKind[] },
+): Promise<ServiceResult<null>> {
   const task = await prisma.task.findUnique({ where: { id } });
   if (!task || task.userId !== userId) return { ok: false, status: 404, message: "Tarefa não encontrada." };
-
-  const dependents = await prisma.task.findMany({ where: { anchorId: id }, select: { name: true } });
-  if (dependents.length > 0) {
-    return {
-      ok: false,
-      status: 409,
-      message: `Não é possível excluir: ${dependents.length} tarefa(s) relativa(s) usam esta como âncora.`,
-      dependents: dependents.map((d) => d.name),
-    };
+  const taskKind: TaskKind = isTaskKind(task.kind) ? task.kind : "SIMPLE";
+  if (opts?.allowedKinds && !opts.allowedKinds.includes(taskKind)) {
+    return { ok: false, status: 404, message: "Tarefa não encontrada." };
   }
 
   await removeAllQueuedForTask(id);

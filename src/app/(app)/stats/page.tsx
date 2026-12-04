@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
  * Shell fino das estatísticas: os dados vivem no StatsBoard (client) via
  * GET /api/stats — o intervalo muda sem round-trip de página.
  */
-export default async function EstatisticasPage() {
+export default async function StatsPage() {
   const session = await auth();
   const userId = session?.user?.id;
   if (!userId) redirect("/login");

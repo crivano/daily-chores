@@ -1,22 +1,27 @@
 import { redirect } from "next/navigation";
+import { AccessSettings } from "@/components/AccessSettings";
 import { AiConnections } from "@/components/AiConnections";
 import { SettingsClient } from "@/components/SettingsClient";
+import { getMyInvite, listOutgoingAccess } from "@/lib/access";
 import { auth } from "@/lib/auth";
+import { normalizeAccessScopes } from "@/lib/domain/access";
 import { DEFAULT_TZ } from "@/lib/domain/schedule";
 import { listConnectedClients, mcpResourceUrl } from "@/lib/oauth";
-import { vapidPublicKey } from "@/lib/push";
 import { prisma } from "@/lib/prisma";
+import { vapidPublicKey } from "@/lib/push";
 
 export const metadata = { title: "Ajustes" };
 export const dynamic = "force-dynamic";
 
-export default async function ConfiguracoesPage() {
+export default async function SettingsPage() {
   const session = await auth();
   const userId = session?.user?.id;
   if (!userId) redirect("/login");
-  const [user, connections] = await Promise.all([
+  const [user, connections, outgoing, invite] = await Promise.all([
     prisma.user.findUnique({ where: { id: userId } }),
     listConnectedClients(userId),
+    listOutgoingAccess(userId),
+    getMyInvite(userId),
   ]);
   return (
     <SettingsClient
@@ -24,6 +29,13 @@ export default async function ConfiguracoesPage() {
       timezone={user?.timezone ?? DEFAULT_TZ}
       timezoneDefaulted={!user?.timezone}
       vapidPublicKey={vapidPublicKey()}
+      accessSection={
+        <AccessSettings
+          initialOutgoing={outgoing}
+          initialProfessionalScopes={normalizeAccessScopes(user?.professionalScopes ?? [])}
+          initialInvite={invite}
+        />
+      }
       aiSection={
         <AiConnections
           mcpUrl={mcpResourceUrl().toString()}

@@ -5,15 +5,10 @@ import {
   alarmName,
   dateInTZ,
   due,
-  effectiveAt,
-  formatShift,
   isValidLocalDate,
   nextOccurrence,
   nominal,
-  shiftOf,
-  type CompletionLike,
   type TaskLike,
-  type TasksById,
 } from "./schedule";
 
 const TZ = "America/Sao_Paulo"; // UTC−3, sem DST desde 2019
@@ -27,27 +22,12 @@ function task(p: Partial<TaskLike> & Pick<TaskLike, "id">): TaskLike {
     weekdays: [0, 1, 2, 3, 4, 5, 6],
     monthDay: null,
     time: null,
-    anchorId: null,
-    offsetMinutes: null,
     ...p,
   };
 }
 
-/** Conclusão CONCLUSIVA da tarefa `taskId` na data D, registrada às `hhmm` locais. */
-function done(taskId: string, day: string, hhmm: string): CompletionLike {
-  return marked(taskId, day, hhmm, "DONE");
-}
-
-/** Registro da tarefa `taskId` na data D com status arbitrário. */
-function marked(taskId: string, day: string, hhmm: string, status: string): CompletionLike {
-  return { taskId, localDate: day, completedAt: fromZonedTime(`${day}T${hhmm}:00`, TZ), status };
-}
-
 /** Instante UTC correspondente a hhmm locais em D. */
 const at = (hhmm: string, day = D) => fromZonedTime(`${day}T${hhmm}:00`, TZ).getTime();
-
-const tasksOf = (...ts: TaskLike[]): TasksById => new Map(ts.map((t) => [t.id, t]));
-const compsOf = (...cs: CompletionLike[]) => new Map(cs.map((c) => [c.taskId, c]));
 
 // ---------------------------------------------------------------------------
 // due — semanal e mensal (dia 31 não "vaza")
@@ -89,90 +69,6 @@ describe("nominal", () => {
     // 2027-03-14 é o início do DST (EDT, UTC−4); 2027-03-13 ainda é EST (UTC−5).
     expect(nominal(t, "2027-03-14", ny)?.toISOString()).toBe("2027-03-14T12:00:00.000Z");
     expect(nominal(t, "2027-03-13", ny)?.toISOString()).toBe("2027-03-13T13:00:00.000Z");
-  });
-});
-
-// ---------------------------------------------------------------------------
-// effective — variantes (a)–(e) + marcação atrasada/adiantada + cadeia
-// ---------------------------------------------------------------------------
-
-describe("effectiveAt", () => {
-  const A = task({ id: "a", time: "08:00" });
-  const B = task({ id: "b", time: "08:30", anchorId: "a" });
-  const C = task({ id: "c", time: "09:00", anchorId: "b" });
-  const tasks = tasksOf(A, B, C);
-
-  it("(a) sem âncora, com hora → nominal", () => {
-    expect(effectiveAt(A, D, TZ, compsOf(), tasks)?.getTime()).toBe(at("08:00"));
-  });
-
-  it("(b) com hora, âncora concluída → nominal + delta da âncora", () => {
-    // Exemplo canônico: A=08:00 marcada 08:05 → B efetivo 08:35.
-    const comps = compsOf(done("a", D, "08:05"));
-    expect(effectiveAt(B, D, TZ, comps, tasks)?.getTime()).toBe(at("08:35"));
-    // Marcação adiantada (simétrica): A marcada 07:50 → B efetivo 08:20.
-    const early = compsOf(done("a", D, "07:50"));
-    expect(effectiveAt(B, D, TZ, early, tasks)?.getTime()).toBe(at("08:20"));
-  });
-
-  it("(c) com hora, âncora pendente → nominal + shift herdado da cadeia", () => {
-    // Âncora pendente e sem âncora própria → shift 0 → nominal.
-    expect(effectiveAt(B, D, TZ, compsOf(), tasks)?.getTime()).toBe(at("08:30"));
-    // Cadeia A→B→C: A marcada 08:10, B pendente → C herda o +10 de A.
-    const comps = compsOf(done("a", D, "08:10"));
-    expect(effectiveAt(C, D, TZ, comps, tasks)?.getTime()).toBe(at("09:10"));
-  });
-
-  it("(d) sem hora, âncora concluída → completedAt(âncora) + offsetMinutes", () => {
-    const noTime = task({ id: "n", anchorId: "a", offsetMinutes: 20 });
-    const all = tasksOf(A, noTime);
-    const comps = compsOf(done("a", D, "08:05"));
-    expect(effectiveAt(noTime, D, TZ, comps, all)?.getTime()).toBe(at("08:25"));
-  });
-
-  it("(e) sem hora, âncora pendente → undefined; sem hora e sem âncora → undefined", () => {
-    const noTime = task({ id: "n", anchorId: "a", offsetMinutes: 20 });
-    expect(effectiveAt(noTime, D, TZ, compsOf(), tasksOf(A, noTime))).toBeUndefined();
-    expect(effectiveAt(task({ id: "x" }), D, TZ, compsOf(), tasks)).toBeUndefined();
-  });
-
-  it("cadeia A→B→C: shift próprio quando B marcada, herdado de A enquanto B pendente", () => {
-    // B marcada 08:35 (+5 próprio) → C = 09:05 (shift vem de B).
-    const own = compsOf(done("a", D, "08:10"), done("b", D, "08:35"));
-    expect(effectiveAt(C, D, TZ, own, tasks)?.getTime()).toBe(at("09:05"));
-    // B pendente → C herda o shift de A (+10).
-    const inherited = compsOf(done("a", D, "08:10"));
-    expect(effectiveAt(C, D, TZ, inherited, tasks)?.getTime()).toBe(at("09:10"));
-  });
-
-  it("desfazer a conclusão da âncora volta a dependente ao nominal", () => {
-    expect(effectiveAt(B, D, TZ, compsOf(done("a", D, "08:05")), tasks)?.getTime()).toBe(at("08:35"));
-    expect(effectiveAt(B, D, TZ, compsOf(), tasks)?.getTime()).toBe(at("08:30"));
-  });
-
-  it("shift negativo (adiantamento) também se propaga", () => {
-    const comps = compsOf(done("a", D, "07:30"));
-    expect(shiftOf(B, D, TZ, comps, tasks)).toBe(-30 * 60_000);
-    expect(effectiveAt(B, D, TZ, comps, tasks)?.getTime()).toBe(at("08:00"));
-  });
-
-  it("humores são conclusivos: deslocam a cadeia como DONE", () => {
-    const comps = compsOf(marked("a", D, "08:05", "HAPPY"));
-    expect(effectiveAt(B, D, TZ, comps, tasks)?.getTime()).toBe(at("08:35"));
-    const noTime = task({ id: "n", anchorId: "a", offsetMinutes: 20 });
-    expect(effectiveAt(noTime, D, TZ, comps, tasksOf(A, noTime))?.getTime()).toBe(at("08:25"));
-  });
-
-  it("âncora CANCELADA não desloca a cadeia (dependente fica no nominal)", () => {
-    const comps = compsOf(marked("a", D, "09:30", "CANCELLED"));
-    expect(shiftOf(B, D, TZ, comps, tasks)).toBe(0);
-    expect(effectiveAt(B, D, TZ, comps, tasks)?.getTime()).toBe(at("08:30"));
-  });
-
-  it("sem hora com âncora CANCELADA → undefined (igual âncora pendente)", () => {
-    const noTime = task({ id: "n", anchorId: "a", offsetMinutes: 20 });
-    const comps = compsOf(marked("a", D, "09:30", "CANCELLED"));
-    expect(effectiveAt(noTime, D, TZ, comps, tasksOf(A, noTime))).toBeUndefined();
   });
 });
 
@@ -240,14 +136,5 @@ describe("alarmName", () => {
     expect(name).toBe(`alarm-t1-${D}-${when.getTime()}`);
     expect(alarmName("t1", D, when)).toBe(name);
     expect(alarmName("t1", D, new Date(at("08:30")))).not.toBe(name);
-  });
-});
-
-describe("formatShift", () => {
-  it("formata horas:minutos com sinal (e vazio para zero)", () => {
-    expect(formatShift(5 * 60_000)).toBe("+0:05");
-    expect(formatShift(73 * 60_000)).toBe("+1:13");
-    expect(formatShift(-10 * 60_000)).toBe("−0:10");
-    expect(formatShift(0)).toBe("");
   });
 });

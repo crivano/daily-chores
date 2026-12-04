@@ -6,7 +6,7 @@
 export const APP_SHELL_CACHE = "app-shell-v1";
 
 /** Telas cujo HTML é só casca — os dados vêm do client com cache localStorage. */
-export const APP_SHELL_PATHS = ["/", "/compras", "/estatisticas"];
+export const APP_SHELL_PATHS = ["/", "/shopping", "/stats"];
 
 /** Apaga a casca guardada (logout / troca de conta). Best-effort. */
 export async function clearAppShellCache(): Promise<void> {

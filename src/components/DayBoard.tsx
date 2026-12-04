@@ -96,11 +96,29 @@ function mergePendingStates(day: DayPayload, pending: Map<string, PendingState>)
  * Navegação entre dias: setas do cabeçalho, arrastar na horizontal (celular)
  * ou ←/→ no teclado. Dias futuros são navegáveis para adiantar tarefas.
  */
-export function DayBoard({ userId }: { userId: string }) {
+interface DayBoardProps {
+  userId: string;
+  apiBase?: string;
+  useCache?: boolean;
+  syncUrl?: boolean;
+  onEmptyCta?: (() => void) | null;
+}
+
+export function DayBoard({
+  userId,
+  apiBase = "",
+  useCache = true,
+  syncUrl = true,
+  onEmptyCta,
+}: DayBoardProps) {
+  const dayUrl = apiBase ? `${apiBase}/day` : "/api/day";
+  const completionsUrl = apiBase ? `${apiBase}/completions` : "/api/completions";
+  const exerciseLogUrl = apiBase ? `${apiBase}/exercises/log` : "/api/exercises/log";
+
   // ?d= resolvido no inicializador (SSR não tem window → hoje). O primeiro
   // render client ainda é esqueleto (day=null), então não há mismatch.
   const [viewD, setViewD] = useState<string | null>(() => {
-    if (typeof window === "undefined") return null;
+    if (!syncUrl || typeof window === "undefined") return null;
     const q = new URLSearchParams(window.location.search).get("d");
     return q && isValidLocalDate(q) ? q : null;
   });
@@ -126,7 +144,7 @@ export function DayBoard({ userId }: { userId: string }) {
   /** Payload do servidor na tela, preservando otimismo pendente; cache = verdade. */
   function applyServerDay(fresh: DayPayload) {
     commitDay(mergePendingStates(fresh, pendingRef.current));
-    writeDayCache(userId, fresh);
+    if (useCache) writeDayCache(userId, fresh);
   }
 
   /**
@@ -158,7 +176,7 @@ export function DayBoard({ userId }: { userId: string }) {
       let ok = false;
       let day: DayPayload | null = null;
       try {
-        const res = await fetch("/api/completions", {
+        const res = await fetch(completionsUrl, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ taskId, date, status }),
@@ -220,7 +238,7 @@ export function DayBoard({ userId }: { userId: string }) {
    */
   const load = useCallback(
     async (target: string | null, opts?: { fromCache?: boolean }) => {
-      if (opts?.fromCache) {
+      if (opts?.fromCache && useCache) {
         // Sem cache → esqueleto (evita exibir dados de outro dia durante o load).
         const cached = readDayCache(userId, target ?? todayBrowserTz());
         if (cached) commitDay(cached);
@@ -231,7 +249,7 @@ export function DayBoard({ userId }: { userId: string }) {
       abortRef.current = ac;
       setLoadError(false);
       try {
-        const res = await fetch(`/api/day${target ? `?d=${target}` : ""}`, {
+        const res = await fetch(`${dayUrl}${target ? `?d=${target}` : ""}`, {
           signal: ac.signal,
           cache: "no-store",
         });
@@ -252,7 +270,7 @@ export function DayBoard({ userId }: { userId: string }) {
     // commitDay/applyServerDay são funções do render que só tocam em refs e
     // setters estáveis — a identidade no cleanup não importa aqui.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [userId],
+    [userId, dayUrl, useCache],
   );
 
   // Montagem e troca de data: cache primeiro (pintura instantânea), rede em
@@ -483,7 +501,7 @@ export function DayBoard({ userId }: { userId: string }) {
     const target = addDays(base, delta);
     const isToday = target === todayD;
     setViewD(isToday ? null : target);
-    window.history.replaceState(null, "", isToday ? "/" : `/?d=${target}`);
+    if (syncUrl) window.history.replaceState(null, "", isToday ? "/" : `/?d=${target}`);
   }
 
   // Versão estável para os listeners de gesto/teclado (navigate muda a cada render).
@@ -507,7 +525,7 @@ export function DayBoard({ userId }: { userId: string }) {
 
   function goToday() {
     setViewD(null);
-    window.history.replaceState(null, "", "/");
+    if (syncUrl) window.history.replaceState(null, "", "/");
   }
 
   /** Toque no controle de estado: otimista na hora, POST debounced por tarefa. */
@@ -554,7 +572,7 @@ export function DayBoard({ userId }: { userId: string }) {
     });
 
     try {
-      const res = await fetch("/api/completions", {
+      const res = await fetch(completionsUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ taskId, date: prev.date, time }),
@@ -593,7 +611,7 @@ export function DayBoard({ userId }: { userId: string }) {
     });
 
     try {
-      const res = await fetch("/api/exercises/log", {
+      const res = await fetch(exerciseLogUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ exerciseId, date: prev.date, ...m }),
@@ -762,13 +780,23 @@ export function DayBoard({ userId }: { userId: string }) {
               </p>
             )}
           </div>
-          {day.today && (
-            <Link
-              href="/tarefas"
-              className="flex h-11 items-center rounded-xl bg-indigo-600 px-5 text-sm font-semibold text-white transition active:scale-[0.98]"
-            >
-              Criar tarefa
-            </Link>
+          {day.today && onEmptyCta !== null && (
+            onEmptyCta ? (
+              <button
+                type="button"
+                onClick={onEmptyCta}
+                className="flex h-11 items-center rounded-xl bg-indigo-600 px-5 text-sm font-semibold text-white transition active:scale-[0.98]"
+              >
+                Criar tarefa
+              </button>
+            ) : (
+              <Link
+                href="/tasks"
+                className="flex h-11 items-center rounded-xl bg-indigo-600 px-5 text-sm font-semibold text-white transition active:scale-[0.98]"
+              >
+                Criar tarefa
+              </Link>
+            )
           )}
         </div>
       ) : (

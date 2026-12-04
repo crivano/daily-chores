@@ -23,6 +23,7 @@ import {
   type TaskLike,
 } from "./schedule";
 import { isConclusive, isTaskState, type TaskState } from "./states";
+import { isTaskKind, type TaskKind } from "./taskKind";
 
 /** Status que existem como linha de Completion (TaskState sem "NONE"). */
 export type MarkedStatus = Exclude<TaskState, "NONE">;
@@ -46,9 +47,24 @@ export function conclusivesOf(counts: StatusCounts): number {
   return STATUS_KEYS.filter((k) => isConclusive(k)).reduce((sum, k) => sum + counts[k], 0);
 }
 
+/**
+ * Aderência dentro do plano para refeições: conclusivos sem `BOMB`
+ * (DONE, HAPPY, INDIFFERENT, SAD). `BOMB` registra uma falha/saída da dieta,
+ * então fecha o dia mas não entra como refeição dentro do plano.
+ */
+export function mealAdherenceOf(counts: StatusCounts): number {
+  return counts.DONE + counts.HAPPY + counts.INDIFFERENT + counts.SAD;
+}
+
+/** Taxa de aderência dentro do plano (0..1; 0 quando due = 0). */
+export function mealAdherenceRate(counts: StatusCounts, dueCount: number): number {
+  return dueCount > 0 ? Math.min(1, mealAdherenceOf(counts) / dueCount) : 0;
+}
+
 export interface StatsTask {
   taskId: string;
   name: string;
+  kind?: TaskKind;
   time: string | null; // "HH:mm" fixo (null = sem hora) — chave da ordenação
   counts: StatusCounts;
   marked: number; // marcações no intervalo (inclui dias não previstos)
@@ -275,6 +291,7 @@ export function buildStatsPayload(
     .map((r) => ({
       taskId: r.task.id,
       name: r.task.name,
+      ...(isTaskKind(r.task.kind) ? { kind: r.task.kind } : {}),
       time: r.task.time,
       counts: r.counts,
       marked: r.marked,

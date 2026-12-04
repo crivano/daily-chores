@@ -43,7 +43,7 @@ const serwist = new Serwist({
       // navegação de documento para as telas "casca" responde do cache e
       // revalida em segundo plano (o que também acorda a instância). Antes
       // caía no NetworkFirst sem timeout do defaultCache e esperava o cold
-      // start inteiro com tela branca. /tarefas e /configuracoes ficam de
+      // start inteiro com tela branca. /tasks e /settings ficam de
       // fora: renderizam dados no servidor, e servir esses dados velhos
       // induziria edições sobre estado antigo.
       matcher: ({ request, url, sameOrigin }) =>
@@ -56,12 +56,14 @@ const serwist = new Serwist({
       }),
     },
     {
-      // Payloads com cache próprio no client (localStorage): o NetworkFirst do
-      // defaultCache devolveria, após 10 s de cold start, uma resposta velha
-      // do Cache Storage como se fosse fresca — e o client a gravaria como
-      // verdade por cima do estado mais novo. Aqui é rede ou erro.
+      // Payloads com cache próprio no client (localStorage) ou dados dinâmicos
+      // de acesso/acompanhamento: nunca servir resposta velha do Cache Storage.
       matcher: ({ url, sameOrigin }) =>
-        sameOrigin && ["/api/day", "/api/shopping", "/api/stats"].includes(url.pathname),
+        sameOrigin &&
+        (["/api/day", "/api/shopping", "/api/stats", "/api/me"].includes(url.pathname) ||
+          url.pathname.startsWith("/api/people") ||
+          url.pathname.startsWith("/api/access") ||
+          url.pathname.startsWith("/api/invites")),
       handler: new NetworkOnly(),
     },
     ...defaultCache,

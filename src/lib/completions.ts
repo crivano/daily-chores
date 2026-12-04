@@ -6,7 +6,7 @@ import { fromZonedTime } from "date-fns-tz";
 
 import { DEFAULT_TZ, dateInTZ, isValidLocalDate, nominal, type TaskLike } from "./domain/schedule";
 import { isStateAllowed, type TaskState } from "./domain/states";
-import { effectiveAllowedStates } from "./domain/taskKind";
+import { effectiveAllowedStates, isTaskKind, type TaskKind } from "./domain/taskKind";
 import { prisma } from "./prisma";
 import { syncAlarms } from "./sync";
 
@@ -47,13 +47,18 @@ export async function setCompletion(args: {
   status: TaskState | null;
   time: string | null;
   date: string | null;
+  allowedKinds?: readonly TaskKind[];
 }): Promise<SetCompletionResult> {
-  const { userId, taskId, status, time } = args;
+  const { userId, taskId, status, time, allowedKinds } = args;
   if (!status && !time) return { ok: false, status: 400, message: "status ou time obrigatório." };
   if (time && !HHMM.test(time)) return { ok: false, status: 400, message: "Horário inválido (use HH:mm)." };
 
   const task = await prisma.task.findUnique({ where: { id: taskId } });
   if (!task || task.userId !== userId) return { ok: false, status: 404, message: "Tarefa não encontrada." };
+  const taskKind: TaskKind = isTaskKind(task.kind) ? task.kind : "SIMPLE";
+  if (allowedKinds && !allowedKinds.includes(taskKind)) {
+    return { ok: false, status: 404, message: "Tarefa não encontrada." };
+  }
 
   // Restrição por tarefa: estados que ela aceita ser marcada ([] = todas).
   if (status && status !== "NONE" && !isStateAllowed(effectiveAllowedStates(task.kind, task.allowedStates), status)) {

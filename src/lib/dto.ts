@@ -44,16 +44,13 @@ export interface TaskDTO {
   weekdays: number[];
   monthDay: number | null;
   time: string | null;
-  anchorId: string | null;
-  offsetMinutes: number | null;
   allowedStates: TaskState[] | null; // null = sem restrição (todos)
   kind: TaskKind;
   exercises: TaskExerciseDTO[]; // ativos, por position (vazio em SIMPLE/MEAL)
   mealPlan: MealPlan | null; // presente só em MEAL
-  dependents: { id: string; name: string }[];
 }
 
-export function taskToDTO(task: TaskWithExercises, dependents: { id: string; name: string }[]): TaskDTO {
+export function taskToDTO(task: TaskWithExercises): TaskDTO {
   const kind: TaskKind = isTaskKind(task.kind) ? task.kind : "SIMPLE";
   return {
     id: task.id,
@@ -63,8 +60,6 @@ export function taskToDTO(task: TaskWithExercises, dependents: { id: string; nam
     weekdays: [...task.weekdays],
     monthDay: task.monthDay,
     time: task.time,
-    anchorId: task.anchorId,
-    offsetMinutes: task.offsetMinutes,
     allowedStates: effectiveAllowedStates(task.kind, task.allowedStates),
     kind,
     exercises:
@@ -75,15 +70,13 @@ export function taskToDTO(task: TaskWithExercises, dependents: { id: string; nam
             .map(exerciseToDTO)
         : [],
     mealPlan: kind === "MEAL" ? parseMealPlan(task.mealPlan) : null,
-    dependents,
   };
 }
 
 /**
  * Ordem canônica das listas de tarefas (configuração e dia): função PURA dos
  * campos da tarefa — hora fixa em ordem cronológica (empate → A→Z pt-BR),
- * sem hora antes das com hora (entre si, A→Z). Completions NUNCA entram aqui:
- * concluir/cancelar muda rótulos (hora efetiva, shift), nunca a posição na lista.
+ * sem hora antes das com hora (entre si, A→Z). Completions NUNCA entram aqui.
  */
 export function compareTasksByTimeName(
   a: { time: string | null; name: string },
@@ -104,17 +97,18 @@ export function compareTaskDTOs(a: TaskDTO, b: TaskDTO): number {
   return compareTasksByTimeName(a, b);
 }
 
-/** Constrói os DTOs com a lista de dependentes de cada tarefa. */
+/** Constrói os DTOs das tarefas. */
 export function buildTaskDTOs(tasks: TaskWithExercises[]): TaskDTO[] {
-  const byId = new Map(tasks.map((t) => [t.id, t]));
-  const dependents = new Map<string, { id: string; name: string }[]>();
-  for (const t of tasks) {
-    if (!t.anchorId) continue;
-    const anchor = byId.get(t.anchorId);
-    if (!anchor) continue;
-    const list = dependents.get(anchor.id) ?? [];
-    list.push({ id: t.id, name: t.name });
-    dependents.set(anchor.id, list);
-  }
-  return tasks.map((t) => taskToDTO(t, dependents.get(t.id) ?? []));
+  return tasks.map(taskToDTO);
+}
+
+/** Constrói DTOs filtrados por `allowedKinds` (acesso compartilhado). */
+export function buildScopedTaskDTOs(
+  tasks: TaskWithExercises[],
+  allowedKinds: readonly TaskKind[],
+): TaskDTO[] {
+  const allowed = new Set<TaskKind>(allowedKinds);
+  return tasks
+    .filter((t) => allowed.has(isTaskKind(t.kind) ? t.kind : "SIMPLE"))
+    .map(taskToDTO);
 }

@@ -3,7 +3,14 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-const ITEMS = [
+interface NavItem {
+  href: string;
+  label: string;
+  matchPrefix?: boolean;
+  icon: React.ReactNode;
+}
+
+const BASE_ITEMS: NavItem[] = [
   {
     href: "/",
     label: "Hoje",
@@ -18,7 +25,7 @@ const ITEMS = [
     ),
   },
   {
-    href: "/compras",
+    href: "/shopping",
     label: "Compras",
     icon: (
       // carrinho de supermercado
@@ -30,7 +37,7 @@ const ITEMS = [
     ),
   },
   {
-    href: "/tarefas",
+    href: "/tasks",
     label: "Tarefas",
     icon: (
       // lista
@@ -40,7 +47,7 @@ const ITEMS = [
     ),
   },
   {
-    href: "/estatisticas",
+    href: "/stats",
     label: "Estatísticas",
     icon: (
       // gráfico de colunas
@@ -50,32 +57,55 @@ const ITEMS = [
       </svg>
     ),
   },
-  {
-    href: "/configuracoes",
-    label: "Ajustes",
-    icon: (
-      // sliders
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="h-5 w-5" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3" />
-        <path d="M1 14h6M9 8h6M17 16h6" />
-      </svg>
-    ),
-  },
-] as const;
+];
 
-export function BottomNav() {
+const PEOPLE_ITEM: NavItem = {
+  href: "/people",
+  label: "Pessoas",
+  matchPrefix: true,
+  icon: (
+    // pessoas
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="h-5 w-5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+      <circle cx="9" cy="7" r="4" />
+      <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+      <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+    </svg>
+  ),
+};
+
+const SETTINGS_ITEM: NavItem = {
+  href: "/settings",
+  label: "Ajustes",
+  icon: (
+    // sliders
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="h-5 w-5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3" />
+      <path d="M1 14h6M9 8h6M17 16h6" />
+    </svg>
+  ),
+};
+
+export function BottomNav({ showPeople = false }: { showPeople?: boolean }) {
   const pathname = usePathname();
+  const items = showPeople ? [...BASE_ITEMS, PEOPLE_ITEM, SETTINGS_ITEM] : [...BASE_ITEMS, SETTINGS_ITEM];
+  const compact = items.length >= 6;
+
   return (
     <nav data-pull-ignore className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-200 bg-white/95 backdrop-blur dark:border-zinc-800 dark:bg-zinc-900/95">
-      <div className="mx-auto flex max-w-lg items-stretch justify-around px-2 pb-[max(env(safe-area-inset-bottom),0.5rem)] pt-2">
-        {ITEMS.map((item) => {
-          const active = pathname === item.href;
+      <div className="mx-auto flex max-w-lg items-stretch justify-around px-1.5 pb-[max(env(safe-area-inset-bottom),0.5rem)] pt-2">
+        {items.map((item) => {
+          const active = item.matchPrefix
+            ? pathname === item.href || pathname.startsWith(`${item.href}/`)
+            : pathname === item.href;
           return (
             <Link
               key={item.href}
               href={item.href}
               aria-current={active ? "page" : undefined}
-              className={`flex min-h-11 flex-1 flex-col items-center gap-1 whitespace-nowrap rounded-xl px-1 py-1 text-[11px] font-medium transition ${
+              className={`flex min-h-11 flex-1 flex-col items-center gap-1 whitespace-nowrap rounded-xl py-1 font-medium transition ${
+                compact ? "px-0.5 text-[10px]" : "px-1 text-[11px]"
+              } ${
                 active
                   ? "text-indigo-600 dark:text-indigo-400"
                   : "text-zinc-500 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200"

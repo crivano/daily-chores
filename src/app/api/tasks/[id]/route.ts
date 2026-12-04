@@ -10,7 +10,7 @@ export async function PATCH(req: Request, ctx: Ctx) {
 
   const { id } = await ctx.params;
   const body = (await req.json().catch(() => ({}))) ?? {};
-  const result = await updateTask(userId, id, body);
+  const result = await updateTask(userId, id, body, { actorUserId: userId, source: "UI" });
   if (!result.ok) return Response.json({ error: result.message }, { status: result.status });
   return Response.json({ task: result.data });
 }
@@ -23,10 +23,7 @@ export async function DELETE(_req: Request, ctx: Ctx) {
   const { id } = await ctx.params;
   const result = await deleteTask(userId, id);
   if (!result.ok) {
-    return Response.json(
-      { error: result.message, ...(result.dependents ? { dependents: result.dependents } : {}) },
-      { status: result.status },
-    );
+    return Response.json({ error: result.message }, { status: result.status });
   }
   return new Response(null, { status: 204 });
 }

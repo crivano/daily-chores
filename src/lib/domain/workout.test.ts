@@ -1,15 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   autoCompleteState,
-  describeDayValueAdjustment,
-  describeExerciseAdded,
-  describeExerciseDiff,
-  describeExerciseRemoved,
-  describeExerciseValuesDiff,
-  describePlanEdit,
   exerciseOrderChanged,
+  exerciseSnapshotChanged,
   exerciseSummary,
+  exerciseValuesChanged,
   formatSeconds,
+  isChangeSource,
+  isExerciseChangeType,
   isTaskKind,
   validateExercises,
   validateValuesPatch,
@@ -159,7 +157,7 @@ describe("workoutCompletionAction", () => {
   });
 });
 
-describe("histórico textual de alterações em exercícios", () => {
+describe("detecção estruturada de alterações em exercícios", () => {
   const snap: ExerciseSnapshot = {
     name: "Supino",
     sets: 3,
@@ -171,79 +169,36 @@ describe("histórico textual de alterações em exercícios", () => {
     notes: "pegada fechada",
   };
 
-  it("sem mudança retorna lista vazia (inclusive mudar loadUnit com carga nula)", () => {
-    expect(describeExerciseValuesDiff(base, { ...base })).toEqual([]);
+  it("valida tipos de alteração e origens", () => {
+    expect(isExerciseChangeType("ADDED")).toBe(true);
+    expect(isExerciseChangeType("DAY_ADJUST_PLAN")).toBe(true);
+    expect(isExerciseChangeType("UNKNOWN")).toBe(false);
+
+    expect(isChangeSource("UI")).toBe(true);
+    expect(isChangeSource("MCP")).toBe(true);
+    expect(isChangeSource("API")).toBe(false);
+  });
+
+  it("sem mudança retorna false (inclusive mudar loadUnit com carga nula)", () => {
+    expect(exerciseValuesChanged(base, { ...base })).toBe(false);
     expect(
-      describeExerciseValuesDiff(
+      exerciseValuesChanged(
         { ...base, load: null, loadUnit: "kg" },
         { ...base, load: null, loadUnit: "lb" },
       ),
-    ).toEqual([]);
-    expect(describeExerciseDiff(snap, { ...snap })).toEqual([]);
+    ).toBe(false);
+    expect(exerciseSnapshotChanged(snap, { ...snap })).toBe(false);
   });
 
-  it("descreve mudanças de séries, reps, tempo, carga (com unidade e 0) e limpeza", () => {
-    expect(
-      describeExerciseValuesDiff(base, { sets: 4, reps: 12, durationSec: 45, load: 22.5, loadUnit: "kg" }),
-    ).toEqual([
-      "séries: 3 → 4",
-      "repetições: 10 → 12",
-      "tempo: — → 45s",
-      "carga: 20 kg → 22,5 kg",
-    ]);
-
-    expect(
-      describeExerciseValuesDiff(
-        { sets: null, reps: null, durationSec: 60, load: 0, loadUnit: "kg" },
-        { sets: null, reps: null, durationSec: 90, load: null, loadUnit: "kg" },
-      ),
-    ).toEqual(["tempo: 1min → 1min30s", "carga: 0 kg → —"]);
-
-    expect(
-      describeExerciseValuesDiff(base, { ...base, loadUnit: "lb" }),
-    ).toEqual(["carga: 20 kg → 20 lb"]);
-  });
-
-  it("descreve mudanças de nome, descanso e observação no cadastro", () => {
-    const diffs = describeExerciseDiff(snap, {
-      ...snap,
-      name: "Supino reto",
-      restSec: 90,
-      notes: null,
-    });
-    expect(diffs).toEqual([
-      'nome: "Supino" → "Supino reto"',
-      "descanso: 1min → 1min30s",
-      'observação: "pegada fechada" → —',
-    ]);
-    expect(describePlanEdit(diffs)).toBe(
-      'Editado no cadastro: nome: "Supino" → "Supino reto"; descanso: 1min → 1min30s; observação: "pegada fechada" → —',
-    );
-  });
-
-  it("formata adição, remoção e ajuste no dia (plano atualizado x apenas neste dia)", () => {
-    expect(describeExerciseAdded(snap)).toBe(
-      "Adicionado à série (3×10 · 20 kg; descanso 1min; obs.: pegada fechada)",
-    );
-    expect(
-      describeExerciseAdded({
-        name: "Alongamento",
-        sets: null,
-        reps: null,
-        durationSec: null,
-        load: null,
-        loadUnit: "kg",
-        restSec: null,
-        notes: null,
-      }),
-    ).toBe("Adicionado à série");
-    expect(describeExerciseRemoved()).toBe("Removido da série");
-    expect(describeDayValueAdjustment(["carga: 20 kg → 22,5 kg"], "2026-11-20", true)).toBe(
-      "Ajuste no treino de 2026-11-20 (plano atualizado): carga: 20 kg → 22,5 kg",
-    );
-    expect(describeDayValueAdjustment(["carga: 20 kg → 18 kg"], "2026-11-18", false)).toBe(
-      "Ajuste no registro de 2026-11-18 (apenas neste dia): carga: 20 kg → 18 kg",
-    );
+  it("detecta mudanças de séries, reps, tempo, carga/unidade, nome, descanso e observação", () => {
+    expect(exerciseValuesChanged(base, { ...base, sets: 4 })).toBe(true);
+    expect(exerciseValuesChanged(base, { ...base, reps: 12 })).toBe(true);
+    expect(exerciseValuesChanged(base, { ...base, durationSec: 45 })).toBe(true);
+    expect(exerciseValuesChanged(base, { ...base, load: 22.5 })).toBe(true);
+    expect(exerciseValuesChanged(base, { ...base, loadUnit: "lb" })).toBe(true);
+    expect(exerciseSnapshotChanged(snap, { ...snap, name: "Supino reto" })).toBe(true);
+    expect(exerciseSnapshotChanged(snap, { ...snap, restSec: 90 })).toBe(true);
+    expect(exerciseSnapshotChanged(snap, { ...snap, notes: null })).toBe(true);
   });
 
   it("detecta reordenação apenas quando a ordem relativa dos exercícios mantidos muda", () => {
