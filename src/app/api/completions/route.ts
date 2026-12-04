@@ -37,6 +37,10 @@ export async function POST(req: Request) {
   });
   if (!result.ok) return Response.json({ error: result.message }, { status: result.status });
 
-  const day = await getDayPayload(userId, result.localDate);
-  return Response.json({ ok: true, day });
+  const day = await getDayPayload(userId, result.localDate, { includeGamification: true });
+  return Response.json({
+    ok: true,
+    day,
+    ...(result.gameDelta ? { gameDelta: result.gameDelta } : {}),
+  });
 }

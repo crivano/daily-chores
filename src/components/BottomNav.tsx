@@ -92,7 +92,7 @@ export function BottomNav({ showPeople = false }: { showPeople?: boolean }) {
   const compact = items.length >= 6;
 
   return (
-    <nav data-pull-ignore className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-200 bg-white/95 backdrop-blur dark:border-zinc-800 dark:bg-zinc-900/95">
+    <nav data-pull-ignore className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-200/90 bg-white/95 backdrop-blur dark:border-zinc-800 dark:bg-zinc-950/95">
       <div className="mx-auto flex max-w-lg items-stretch justify-around px-1.5 pb-[max(env(safe-area-inset-bottom),0.5rem)] pt-2">
         {items.map((item) => {
           const active = item.matchPrefix

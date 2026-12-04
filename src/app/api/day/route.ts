@@ -11,6 +11,6 @@ export async function GET(req: Request) {
   if (!userId) return Response.json({ error: "Não autorizado" }, { status: 401 });
 
   const d = new URL(req.url).searchParams.get("d");
-  const day = await getDayPayload(userId, d);
+  const day = await getDayPayload(userId, d, { includeGamification: true });
   return Response.json(day, { headers: { "Cache-Control": "no-store" } });
 }

@@ -2,8 +2,10 @@
  * DTOs do dia — tipos PUROS (sem Prisma), importáveis por client e server.
  * Preenchidos por getDayPayload (src/lib/day.ts) e consumidos pelo DayBoard.
  */
+import type { MascotSummaryDTO, SettlementReportDTO } from "./gamification";
 import type { MealPlan } from "./meal";
 import type { TaskState } from "./states";
+import type { TaskKind } from "./taskKind";
 import type { LoadUnit } from "./workout";
 
 /**
@@ -36,6 +38,7 @@ export interface DayWorkoutDTO {
 export interface DayTaskDTO {
   taskId: string;
   name: string;
+  kind?: TaskKind;
   state: TaskState; // "NONE" quando sem Completion
   completedAt: string | null; // ISO UTC
   completedAtLabel: string | null; // "HH:mm" no fuso do usuário
@@ -59,4 +62,6 @@ export interface DayPayload {
     timed: DayTaskDTO[]; // com hora fixa — ordem canônica (hora nominal → nome)
     timeless: DayTaskDTO[]; // sem hora fixa — ordem canônica (A→Z)
   };
+  gamification?: MascotSummaryDTO;
+  settlements?: SettlementReportDTO[];
 }

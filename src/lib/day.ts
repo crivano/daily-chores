@@ -19,8 +19,9 @@ import {
   type TaskLike,
 } from "./domain/schedule";
 import { isConclusive, isTaskState, type TaskState } from "./domain/states";
-import { effectiveAllowedStates, type TaskKind } from "./domain/taskKind";
+import { effectiveAllowedStates, isTaskKind, type TaskKind } from "./domain/taskKind";
 import { compareTasksByTimeName } from "./dto";
+import { buildMascotSummary, settlePendingDays } from "./gamification";
 import { prisma } from "./prisma";
 
 function stateOf(taskId: string, complByTask: CompletionsByTask): TaskState {
@@ -39,7 +40,7 @@ function stateOf(taskId: string, complByTask: CompletionsByTask): TaskState {
 export async function getDayPayload(
   userId: string,
   requested?: string | null,
-  opts?: { allowedKinds?: TaskKind[] },
+  opts?: { allowedKinds?: TaskKind[]; includeGamification?: boolean },
 ): Promise<DayPayload> {
   const user = await prisma.user.findUnique({ where: { id: userId } });
   const tz = user?.timezone ?? DEFAULT_TZ;
@@ -116,6 +117,7 @@ export async function getDayPayload(
     return {
       taskId: task.id,
       name: task.name,
+      kind: isTaskKind(task.kind) ? task.kind : "SIMPLE",
       state: stateOf(task.id, complByTask),
       completedAt: c ? c.completedAt.toISOString() : null,
       completedAtLabel: c ? timeOf(c.completedAt) : null,
@@ -145,6 +147,26 @@ export async function getDayPayload(
     { locale: ptBR },
   );
 
+  const concluded = dueTasks.filter((t) => {
+    const c = complByTask.get(t.id);
+    return c ? isConclusive(c.status) : false;
+  }).length;
+  const cancelled = dueTasks.filter((t) => complByTask.get(t.id)?.status === "CANCELLED").length;
+
+  let gamification: DayPayload["gamification"];
+  let settlements: DayPayload["settlements"];
+  if (opts?.includeGamification) {
+    const settled = await settlePendingDays(userId);
+    gamification = buildMascotSummary(settled.profile, {
+      dayConcluded: concluded,
+      dayTotal: dueTasks.length,
+      shieldCount: settled.shieldCount,
+    });
+    if (settled.reports.length > 0) {
+      settlements = settled.reports;
+    }
+  }
+
   return {
     date: D,
     todayDate: todayD,
@@ -153,11 +175,10 @@ export async function getDayPayload(
     tzDefaulted: !user?.timezone,
     dateLabel,
     total: dueTasks.length,
-    concluded: dueTasks.filter((t) => {
-      const c = complByTask.get(t.id);
-      return c ? isConclusive(c.status) : false;
-    }).length,
-    cancelled: dueTasks.filter((t) => complByTask.get(t.id)?.status === "CANCELLED").length,
+    concluded,
+    cancelled,
     tasks: { timed, timeless },
+    ...(gamification ? { gamification } : {}),
+    ...(settlements ? { settlements } : {}),
   };
 }

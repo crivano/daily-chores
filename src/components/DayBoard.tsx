@@ -3,16 +3,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 
+import { MascotOnboardingModal } from "./MascotOnboardingModal";
+import { MascotStage } from "./MascotStage";
 import { ProgressRing } from "./ProgressRing";
 import { RefreshingPill } from "./RefreshingPill";
-import { TaskRow } from "./TaskRow";
+import { SettlementModal } from "./SettlementModal";
+import { TaskRow, type FloatingRewardBadge } from "./TaskRow";
 import type { ExerciseMutation } from "./WorkoutExercises";
 import { DAY_CHANGED_EVENT } from "@/lib/clientEvents";
 import { redirectIfUnauthorized } from "@/lib/appShell";
 import { readDayCache, writeDayCache } from "@/lib/dayCache";
 import type { DayPayload, DayTaskDTO } from "@/lib/domain/day";
+import type { GameDeltaDTO, MascotMood, SettlementReportDTO } from "@/lib/domain/gamification";
 import { DEFAULT_TZ, addDays, dateInTZ, isValidLocalDate } from "@/lib/domain/schedule";
 import { STATE_META, type TaskState } from "@/lib/domain/states";
+import { playBombSound, playCheckSound, playLevelUpSound, playPerfectSound } from "@/lib/sound";
 
 /** "Hoje" segundo o fuso do navegador — só para achar a chave do cache; o servidor corrige. */
 function todayBrowserTz(): string {
@@ -101,6 +106,7 @@ interface DayBoardProps {
   apiBase?: string;
   useCache?: boolean;
   syncUrl?: boolean;
+  gamified?: boolean;
   onEmptyCta?: (() => void) | null;
 }
 
@@ -109,6 +115,7 @@ export function DayBoard({
   apiBase = "",
   useCache = true,
   syncUrl = true,
+  gamified = apiBase === "",
   onEmptyCta,
 }: DayBoardProps) {
   const dayUrl = apiBase ? `${apiBase}/day` : "/api/day";
@@ -127,6 +134,21 @@ export function DayBoard({
   /** Tela pintada do cache local à espera da rede (ou rede falhou). */
   const [cacheState, setCacheState] = useState<"refreshing" | "offline" | null>(null);
 
+  // Estados efêmeros de gamificação (animações, balão do mascote, conquistas, fechamento)
+  const [rewardBadges, setRewardBadges] = useState<Record<string, FloatingRewardBadge>>({});
+  const [mascotAnim, setMascotAnim] = useState<"idle" | "celebrate" | "hurt">("idle");
+  const [moodOverride, setMoodOverride] = useState<MascotMood | null>(null);
+  const [bubbleText, setBubbleText] = useState<string | null>(null);
+  const [achievementToast, setAchievementToast] = useState<GameDeltaDTO["unlockedAchievements"][number] | null>(null);
+  const [pendingSettlements, setPendingSettlements] = useState<SettlementReportDTO[]>([]);
+  const [settledDone, setSettledDone] = useState<{ date: string; ids: string[] }>({ date: "", ids: [] });
+  const settledDoneRef = useRef<{ date: string; ids: Set<string> } | null>(null);
+  const touchedIdsRef = useRef(new Set<string>());
+  const seenSettlementsRef = useRef(new Set<string>());
+  const badgeCounterRef = useRef(1);
+  const reactionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const viewDRef = useRef<string | null>(null);
   const dayRef = useRef<DayPayload | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -141,10 +163,97 @@ export function DayBoard({
     setDay(next);
   }
 
+  /**
+   * Congela quais tarefas pertencem à seção "Concluídas" até a próxima
+   * abertura/revalidação da tela — evita que a linha pule de lugar no clique.
+   */
+  function snapshotSettledDone(d: DayPayload, resetTouched: boolean) {
+    if (!gamified) return;
+    const all = [...d.tasks.timed, ...d.tasks.timeless];
+    const prevSameDate = settledDoneRef.current?.date === d.date ? settledDoneRef.current.ids : null;
+    if (resetTouched) touchedIdsRef.current.clear();
+    const nextIds = new Set<string>();
+    for (const t of all) {
+      if (!resetTouched && prevSameDate && touchedIdsRef.current.has(t.taskId)) {
+        if (prevSameDate.has(t.taskId)) nextIds.add(t.taskId);
+      } else if (t.state !== "NONE") {
+        nextIds.add(t.taskId);
+      }
+    }
+    settledDoneRef.current = { date: d.date, ids: nextIds };
+    setSettledDone({ date: d.date, ids: Array.from(nextIds) });
+  }
+
   /** Payload do servidor na tela, preservando otimismo pendente; cache = verdade. */
   function applyServerDay(fresh: DayPayload) {
     commitDay(mergePendingStates(fresh, pendingRef.current));
     if (useCache) writeDayCache(userId, fresh);
+    if (gamified && fresh.settlements && fresh.settlements.length > 0) {
+      const unseen = fresh.settlements.filter((s) => !seenSettlementsRef.current.has(s.localDate));
+      if (unseen.length > 0) {
+        for (const s of unseen) seenSettlementsRef.current.add(s.localDate);
+        setPendingSettlements((prev) => [...prev, ...unseen]);
+      }
+    }
+  }
+
+  /** Dispara animações, som, vibração e balão do mascote após uma mutação. */
+  function handleGameDelta(delta: GameDeltaDTO | undefined, freshDay: DayPayload) {
+    if (!gamified || !delta) return;
+    const soundOn = freshDay.gamification?.soundEnabled ?? true;
+
+    if (delta.taskId && (delta.xpDelta !== 0 || delta.coinsDelta !== 0 || delta.hpDelta !== 0)) {
+      const badgeId = badgeCounterRef.current++;
+      let text = "";
+      if (delta.isPenalty) {
+        text = `${delta.hpDelta} ❤️${delta.coinsDelta < 0 ? ` · ${delta.coinsDelta} 🪙` : ""}`;
+      } else if (delta.xpDelta > 0) {
+        text = `+${delta.xpDelta} XP${delta.coinsDelta > 0 ? ` · +${delta.coinsDelta} 🪙` : ""}`;
+      } else {
+        text = `${delta.xpDelta} XP`;
+      }
+      setRewardBadges((prev) => ({
+        ...prev,
+        [delta.taskId!]: { id: badgeId, text, negative: delta.isPenalty || delta.xpDelta < 0 },
+      }));
+      setTimeout(() => {
+        setRewardBadges((prev) => {
+          if (prev[delta.taskId!]?.id !== badgeId) return prev;
+          const next = { ...prev };
+          delete next[delta.taskId!];
+          return next;
+        });
+      }, 1450);
+    }
+
+    const dayCompleted = freshDay.total > 0 && freshDay.concluded === freshDay.total;
+    if (delta.isPenalty) {
+      navigator.vibrate?.([30, 40, 30]);
+      playBombSound(soundOn);
+      setMascotAnim("hurt");
+      setMoodOverride("SHOCKED");
+    } else if (delta.xpDelta > 0) {
+      navigator.vibrate?.(15);
+      if (delta.leveledUp) playLevelUpSound(soundOn);
+      else if (dayCompleted) playPerfectSound(soundOn);
+      else playCheckSound(soundOn);
+      setMascotAnim("celebrate");
+      if (delta.leveledUp || dayCompleted) setMoodOverride("ECSTATIC");
+    }
+
+    if (delta.bubbleText) setBubbleText(delta.bubbleText);
+    if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
+    reactionTimerRef.current = setTimeout(() => {
+      setMascotAnim("idle");
+      setMoodOverride(null);
+      setBubbleText(null);
+    }, 3200);
+
+    if (delta.unlockedAchievements.length > 0) {
+      setAchievementToast(delta.unlockedAchievements[0]);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = setTimeout(() => setAchievementToast(null), 4500);
+    }
   }
 
   /**
@@ -175,6 +284,7 @@ export function DayBoard({
     void (async () => {
       let ok = false;
       let day: DayPayload | null = null;
+      let gameDelta: GameDeltaDTO | undefined;
       try {
         const res = await fetch(completionsUrl, {
           method: "POST",
@@ -182,11 +292,12 @@ export function DayBoard({
           body: JSON.stringify({ taskId, date, status }),
         });
         const json = (await res.json().catch(() => null)) as
-          | { ok?: boolean; day?: DayPayload }
+          | { ok?: boolean; day?: DayPayload; gameDelta?: GameDeltaDTO }
           | null;
         if (res.ok && json?.day) {
           ok = true;
           day = json.day;
+          gameDelta = json.gameDelta;
         }
       } catch {
         // offline — mesma tratativa de falha
@@ -197,6 +308,7 @@ export function DayBoard({
         entry.baseline = findTaskRow(day, taskId)?.state ?? status;
         if (entry.status === status) pendingRef.current.delete(taskId);
         applyServerDay(day);
+        handleGameDelta(gameDelta, day);
       } else if (entry.status === status) {
         // Falhou e nada mais novo pendente: rollback apenas do estado da linha.
         const cur = dayRef.current;
@@ -241,7 +353,12 @@ export function DayBoard({
       if (opts?.fromCache && useCache) {
         // Sem cache → esqueleto (evita exibir dados de outro dia durante o load).
         const cached = readDayCache(userId, target ?? todayBrowserTz());
-        if (cached) commitDay(cached);
+        if (cached) {
+          commitDay(cached);
+          if (settledDoneRef.current?.date !== cached.date) {
+            snapshotSettledDone(cached, true);
+          }
+        }
         setCacheState(cached ? "refreshing" : null);
       }
       abortRef.current?.abort();
@@ -257,6 +374,8 @@ export function DayBoard({
         if (!res.ok) throw new Error(String(res.status));
         const fresh = (await res.json()) as DayPayload;
         if (ac.signal.aborted) return;
+        const dateChanged = settledDoneRef.current?.date !== fresh.date;
+        snapshotSettledDone(fresh, !opts?.fromCache || dateChanged);
         applyServerDay(fresh);
         setCacheState(null);
         // Sem ?d o servidor decide "hoje" — adota (lida com virada de dia).
@@ -370,6 +489,24 @@ export function DayBoard({
       }),
     );
   }, []);
+
+  /** Navega ±1 dia (passado ou futuro). URL acompanha sem round-trip.
+   *  Só muda o estado — o effect de [viewD] lê o cache e dispara o fetch. */
+  function navigate(delta: 1 | -1) {
+    const base = viewD ?? day?.date;
+    const todayD = day?.todayDate;
+    if (!base || !todayD) return;
+    const target = addDays(base, delta);
+    const isToday = target === todayD;
+    setViewD(isToday ? null : target);
+    if (syncUrl) window.history.replaceState(null, "", isToday ? "/" : `/?d=${target}`);
+  }
+
+  // Versão estável para os listeners de gesto/teclado (navigate muda a cada render).
+  const navRef = useRef(navigate);
+  useEffect(() => {
+    navRef.current = navigate;
+  });
 
   useEffect(() => {
     let touchId = -1;
@@ -492,24 +629,6 @@ export function DayBoard({
     };
   }, [triggerRefresh, paintPull, paintSwipe, settleSwipe]);
 
-  /** Navega ±1 dia (passado ou futuro). URL acompanha sem round-trip.
-   *  Só muda o estado — o effect de [viewD] lê o cache e dispara o fetch. */
-  function navigate(delta: 1 | -1) {
-    const base = viewD ?? day?.date;
-    const todayD = day?.todayDate;
-    if (!base || !todayD) return;
-    const target = addDays(base, delta);
-    const isToday = target === todayD;
-    setViewD(isToday ? null : target);
-    if (syncUrl) window.history.replaceState(null, "", isToday ? "/" : `/?d=${target}`);
-  }
-
-  // Versão estável para os listeners de gesto/teclado (navigate muda a cada render).
-  const navRef = useRef(navigate);
-  useEffect(() => {
-    navRef.current = navigate;
-  });
-
   // ←/→ no teclado trocam o dia (desktop), exceto digitando num campo.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -532,6 +651,7 @@ export function DayBoard({
   function mutateState(taskId: string, status: TaskState): Promise<boolean> {
     const prev = dayRef.current;
     if (!prev) return Promise.resolve(false);
+    touchedIdsRef.current.add(taskId);
     commitDay(withTaskState(prev, taskId, status));
     const existing = pendingRef.current.get(taskId);
     const entry: PendingState =
@@ -555,6 +675,7 @@ export function DayBoard({
   async function mutateTime(taskId: string, time: string): Promise<boolean> {
     const prev = dayRef.current;
     if (!prev) return false;
+    touchedIdsRef.current.add(taskId);
     const patch = (t: DayTaskDTO): DayTaskDTO =>
       t.taskId !== taskId
         ? t
@@ -597,6 +718,7 @@ export function DayBoard({
   async function mutateExercise(taskId: string, exerciseId: string, m: ExerciseMutation): Promise<boolean> {
     const prev = dayRef.current;
     if (!prev) return false;
+    touchedIdsRef.current.add(taskId);
     const patch = (t: DayTaskDTO): DayTaskDTO => {
       if (t.taskId !== taskId || !t.workout) return t;
       const exercises = t.workout.exercises.map((e) =>
@@ -616,9 +738,12 @@ export function DayBoard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ exerciseId, date: prev.date, ...m }),
       });
-      const json = (await res.json().catch(() => null)) as { ok?: boolean; day?: DayPayload } | null;
+      const json = (await res.json().catch(() => null)) as
+        | { ok?: boolean; day?: DayPayload; gameDelta?: GameDeltaDTO }
+        | null;
       if (!res.ok || !json?.day) throw new Error();
       applyServerDay(json.day);
+      handleGameDelta(json.gameDelta, json.day);
       return true;
     } catch {
       commitDay(prev);
@@ -664,6 +789,15 @@ export function DayBoard({
   }
 
   const isFuture = day.date > day.todayDate;
+  const allTasks = [...day.tasks.timed, ...day.tasks.timeless];
+  const settledDoneSet = settledDone.date === day.date ? new Set(settledDone.ids) : null;
+  const topTasks = settledDoneSet
+    ? allTasks.filter((t) => !settledDoneSet.has(t.taskId))
+    : allTasks.filter((t) => t.state === "NONE");
+  const bottomTasks = settledDoneSet
+    ? allTasks.filter((t) => settledDoneSet.has(t.taskId))
+    : allTasks.filter((t) => t.state !== "NONE");
+  const topRemaining = topTasks.filter((t) => t.state === "NONE").length;
 
   // Indicador do puxar-para-baixo: posição/estado são pintados via refs no
   // efeito do gesto (dayRef guarda o payload; aqui só o markup fixo no topo).
@@ -705,75 +839,159 @@ export function DayBoard({
     <>
       {pullIndicator}
       <RefreshingPill state={cacheState} />
+
+      {/* Toast de conquista desbloqueada */}
+      {achievementToast && (
+        <div
+          role="status"
+          className="fixed inset-x-4 top-4 z-50 mx-auto flex max-w-sm items-center gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-3 shadow-lg dark:border-amber-600/50 dark:bg-zinc-900"
+        >
+          <span className="text-2xl">{achievementToast.emoji}</span>
+          <div className="min-w-0 flex-1">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+              Conquista desbloqueada!
+            </p>
+            <p className="truncate text-sm font-bold">{achievementToast.title}</p>
+          </div>
+          <span className="shrink-0 rounded-full bg-amber-200 px-2 py-0.5 text-xs font-bold text-amber-900 dark:bg-amber-500/25 dark:text-amber-300">
+            +{achievementToast.rewardCoins} 🪙
+          </span>
+        </div>
+      )}
+
       {/* Alvo do arrasto horizontal (transform/opacity pintados via ref). */}
       <div ref={swipeBoxRef}>
-      <header className="mb-6 flex items-start justify-between gap-4">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => navigate(-1)}
-              aria-label="Dia anterior"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-zinc-500 transition hover:bg-zinc-100 active:scale-[0.98] dark:text-zinc-400 dark:hover:bg-zinc-700"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="h-5 w-5" strokeLinecap="round" strokeLinejoin="round">
-                <path d="m15 18-6-6 6-6" />
-              </svg>
-            </button>
-            <h1 className="min-w-0 flex-1 text-lg font-semibold capitalize leading-tight tracking-tight">
-              {day.dateLabel}
-            </h1>
-            <button
-              type="button"
-              onClick={() => navigate(1)}
-              aria-label="Próximo dia"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-zinc-500 transition hover:bg-zinc-100 active:scale-[0.98] dark:text-zinc-400 dark:hover:bg-zinc-700"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="h-5 w-5" strokeLinecap="round" strokeLinejoin="round">
-                <path d="m9 18 6-6-6-6" />
-              </svg>
-            </button>
-          </div>
-          {day.tzDefaulted && (
-            <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
-              Usando o fuso padrão ({DEFAULT_TZ}) — ajuste em Ajustes.
-            </p>
-          )}
-          <p className="mt-2 text-sm text-zinc-500 dark:text-zinc-400">
-            {day.total === 0
-              ? day.today
-                ? "Nada previsto para hoje"
-                : "Nada previsto neste dia"
-              : day.concluded === day.total
-                ? "Dia concluído! 🎉"
-                : `${day.concluded} de ${day.total} concluídas`}
-            {day.cancelled > 0 && ` · ${day.cancelled} cancelada${day.cancelled > 1 ? "s" : ""}`}
-          </p>
-          {!day.today && (
-            <div className="mt-2 flex flex-wrap items-center gap-2">
+      {gamified ? (
+        <>
+          <header className="mb-3">
+            <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={goToday}
-                className="flex h-7 items-center rounded-full bg-indigo-50 px-3 text-xs font-semibold text-indigo-700 transition active:scale-[0.98] dark:bg-indigo-500/15 dark:text-indigo-300"
+                onClick={() => navigate(-1)}
+                aria-label="Dia anterior"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-zinc-500 transition hover:bg-zinc-100 active:scale-[0.98] dark:text-zinc-400 dark:hover:bg-zinc-800"
               >
-                Voltar para hoje
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="h-5 w-5" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="m15 18-6-6 6-6" />
+                </svg>
               </button>
-              {isFuture && (
-                <span className="text-xs font-medium text-amber-600 dark:text-amber-400">
-                  Dia futuro — marcações adiantam a tarefa
-                </span>
-              )}
+              <h1 className="min-w-0 flex-1 text-center text-base font-bold capitalize leading-tight tracking-tight">
+                {day.dateLabel}
+              </h1>
+              <button
+                type="button"
+                onClick={() => navigate(1)}
+                aria-label="Próximo dia"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-zinc-500 transition hover:bg-zinc-100 active:scale-[0.98] dark:text-zinc-400 dark:hover:bg-zinc-800"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="h-5 w-5" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="m9 18 6-6-6-6" />
+                </svg>
+              </button>
             </div>
+            {day.tzDefaulted && (
+              <p className="mt-1 text-center text-xs text-amber-600 dark:text-amber-400">
+                Usando o fuso padrão ({DEFAULT_TZ}) — ajuste em Ajustes.
+              </p>
+            )}
+            {!day.today && (
+              <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={goToday}
+                  className="flex h-7 items-center rounded-full bg-indigo-50 px-3 text-xs font-semibold text-indigo-700 transition active:scale-[0.98] dark:bg-indigo-500/15 dark:text-indigo-300"
+                >
+                  Voltar para hoje
+                </button>
+                {isFuture && (
+                  <span className="text-xs font-medium text-amber-600 dark:text-amber-400">
+                    Dia futuro — marcações adiantam a tarefa
+                  </span>
+                )}
+              </div>
+            )}
+          </header>
+
+          {day.gamification && (
+            <MascotStage
+              mascot={day.gamification}
+              dayDone={day.concluded}
+              dayTotal={day.total}
+              bubbleText={bubbleText}
+              moodOverride={moodOverride}
+              animation={mascotAnim}
+            />
           )}
-        </div>
-        <ProgressRing done={day.concluded} total={day.total} />
-      </header>
+        </>
+      ) : (
+        <header className="mb-6 flex items-start justify-between gap-4">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => navigate(-1)}
+                aria-label="Dia anterior"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-zinc-500 transition hover:bg-zinc-100 active:scale-[0.98] dark:text-zinc-400 dark:hover:bg-zinc-700"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="h-5 w-5" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="m15 18-6-6 6-6" />
+                </svg>
+              </button>
+              <h1 className="min-w-0 flex-1 text-lg font-semibold capitalize leading-tight tracking-tight">
+                {day.dateLabel}
+              </h1>
+              <button
+                type="button"
+                onClick={() => navigate(1)}
+                aria-label="Próximo dia"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-zinc-500 transition hover:bg-zinc-100 active:scale-[0.98] dark:text-zinc-400 dark:hover:bg-zinc-700"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="h-5 w-5" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="m9 18 6-6-6-6" />
+                </svg>
+              </button>
+            </div>
+            {day.tzDefaulted && (
+              <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
+                Usando o fuso padrão ({DEFAULT_TZ}) — ajuste em Ajustes.
+              </p>
+            )}
+            <p className="mt-2 text-sm text-zinc-500 dark:text-zinc-400">
+              {day.total === 0
+                ? day.today
+                  ? "Nada previsto para hoje"
+                  : "Nada previsto neste dia"
+                : day.concluded === day.total
+                  ? "Dia concluído! 🎉"
+                  : `${day.concluded} de ${day.total} concluídas`}
+              {day.cancelled > 0 && ` · ${day.cancelled} cancelada${day.cancelled > 1 ? "s" : ""}`}
+            </p>
+            {!day.today && (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={goToday}
+                  className="flex h-7 items-center rounded-full bg-indigo-50 px-3 text-xs font-semibold text-indigo-700 transition active:scale-[0.98] dark:bg-indigo-500/15 dark:text-indigo-300"
+                >
+                  Voltar para hoje
+                </button>
+                {isFuture && (
+                  <span className="text-xs font-medium text-amber-600 dark:text-amber-400">
+                    Dia futuro — marcações adiantam a tarefa
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+          <ProgressRing done={day.concluded} total={day.total} />
+        </header>
+      )}
 
       {day.total === 0 ? (
-        <div className="flex flex-col items-center gap-4 rounded-2xl bg-white p-10 text-center shadow-sm dark:bg-zinc-800">
+        <div className="flex flex-col items-center gap-4 rounded-3xl border border-zinc-200/80 border-b-[3px] bg-white p-10 text-center shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
           <p className="text-4xl">🌤️</p>
           <div>
-            <p className="font-medium">Nenhuma tarefa {day.today ? "para hoje" : "neste dia"}</p>
+            <p className="font-semibold">Nenhuma tarefa {day.today ? "para hoje" : "neste dia"}</p>
             {day.today && (
               <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
                 Cadastre uma rotina e ela aparece aqui nos dias certos.
@@ -799,6 +1017,50 @@ export function DayBoard({
             )
           )}
         </div>
+      ) : gamified ? (
+        <>
+          {topTasks.length > 0 && (
+            <section>
+              <h2 className="mb-2 px-1 text-xs font-bold uppercase tracking-wider text-zinc-400">
+                {topRemaining > 0 ? `Para marcar (${topRemaining})` : "Tudo marcado! 🎉"}
+              </h2>
+              <ul className="flex flex-col gap-2.5">
+                {topTasks.map((t) => (
+                  <TaskRow
+                    key={t.taskId}
+                    task={t}
+                    gamified
+                    rewardBadge={rewardBadges[t.taskId] ?? null}
+                    onSetState={(status) => mutateState(t.taskId, status)}
+                    onSetTime={(time) => mutateTime(t.taskId, time)}
+                    onMutateExercise={(exerciseId, m) => mutateExercise(t.taskId, exerciseId, m)}
+                  />
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {bottomTasks.length > 0 && (
+            <section className={topTasks.length > 0 ? "mt-6" : ""}>
+              <h2 className="mb-2 px-1 text-xs font-bold uppercase tracking-wider text-zinc-400">
+                Concluídas ({bottomTasks.length})
+              </h2>
+              <ul className="flex flex-col gap-2">
+                {bottomTasks.map((t) => (
+                  <TaskRow
+                    key={t.taskId}
+                    task={t}
+                    gamified
+                    rewardBadge={rewardBadges[t.taskId] ?? null}
+                    onSetState={(status) => mutateState(t.taskId, status)}
+                    onSetTime={(time) => mutateTime(t.taskId, time)}
+                    onMutateExercise={(exerciseId, m) => mutateExercise(t.taskId, exerciseId, m)}
+                  />
+                ))}
+              </ul>
+            </section>
+          )}
+        </>
       ) : (
         <>
           <ul className="flex flex-col gap-2">
@@ -834,6 +1096,21 @@ export function DayBoard({
         </>
       )}
       </div>
+
+      {gamified && day.gamification && !day.gamification.onboarded && (
+        <MascotOnboardingModal
+          initialSpecies={day.gamification.species}
+          initialName={day.gamification.name}
+          onComplete={() => load(viewDRef.current)}
+        />
+      )}
+
+      {gamified && day.gamification?.onboarded && pendingSettlements.length > 0 && (
+        <SettlementModal
+          reports={pendingSettlements}
+          onClose={() => setPendingSettlements([])}
+        />
+      )}
     </>
   );
 }

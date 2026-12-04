@@ -4,9 +4,11 @@
  */
 import { fromZonedTime } from "date-fns-tz";
 
+import type { GameDeltaDTO } from "./domain/gamification";
 import { DEFAULT_TZ, dateInTZ, isValidLocalDate, nominal, type TaskLike } from "./domain/schedule";
 import { isStateAllowed, type TaskState } from "./domain/states";
 import { effectiveAllowedStates, isTaskKind, type TaskKind } from "./domain/taskKind";
+import { applyTaskGamification } from "./gamification";
 import { prisma } from "./prisma";
 import { syncAlarms } from "./sync";
 
@@ -28,7 +30,7 @@ function defaultCompletedAt(task: TaskLike, localDate: string, todayD: string, t
 }
 
 export type SetCompletionResult =
-  | { ok: true; localDate: string }
+  | { ok: true; localDate: string; gameDelta?: GameDeltaDTO }
   | { ok: false; status: number; message: string };
 
 /**
@@ -96,9 +98,24 @@ export async function setCompletion(args: {
     });
   }
 
+  let gameDelta: GameDeltaDTO | undefined;
+  if (status !== null) {
+    gameDelta = await applyTaskGamification({
+      userId,
+      taskId,
+      taskKind,
+      taskName: task.name,
+      localDate,
+      newStatus: status,
+    }).catch((err) => {
+      console.error("[gamification] pós-conclusão", err);
+      return undefined;
+    });
+  }
+
   // Só mutações no dia de hoje afetam alarmes presentes/futuros.
   if (localDate === todayD) {
     await syncAlarms(taskId).catch((err) => console.error("[sync] pós-conclusão", err));
   }
-  return { ok: true, localDate };
+  return { ok: true, localDate, ...(gameDelta ? { gameDelta } : {}) };
 }

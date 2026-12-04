@@ -9,8 +9,9 @@
 import { fromZonedTime } from "date-fns-tz";
 
 import type { Exercise, Prisma, Task } from "@/generated/prisma/client";
+import type { GameDeltaDTO } from "./domain/gamification";
 import { DEFAULT_TZ, dateInTZ, isValidLocalDate, nominal } from "./domain/schedule";
-import { isTaskState } from "./domain/states";
+import { isConclusive, isTaskState } from "./domain/states";
 import { effectiveAllowedStates } from "./domain/taskKind";
 import {
   autoCompleteState,
@@ -29,6 +30,7 @@ import {
   type LoadUnit,
   type TaskKind,
 } from "./domain/workout";
+import { applyExerciseGamification } from "./gamification";
 import { prisma } from "./prisma";
 import { syncAlarms } from "./sync";
 
@@ -221,7 +223,7 @@ async function applyWorkoutCompletion(
   todayD: string,
   tz: string,
   wasAllDone: boolean,
-): Promise<void> {
+): Promise<"NONE" | "DONE" | null> {
   const taskId = task.id;
   const active = await tx.exercise.findMany({ where: { taskId, archivedAt: null }, select: { id: true } });
   const logs = await tx.exerciseLog.findMany({ where: { taskId, localDate } });
@@ -233,13 +235,14 @@ async function applyWorkoutCompletion(
       : localDate === todayD
         ? lastDoneAt
         : defaultCompletedAt(task, localDate, todayD, tz);
+  const currentState = completion && isTaskState(completion.status) ? completion.status : completion ? "DONE" : null;
   const action = workoutCompletionAction({
     wasAllDone,
     isAllDone: allActiveDone(
       active.map((e) => e.id),
       logs.map((l) => l.exerciseId),
     ),
-    current: completion && isTaskState(completion.status) ? completion.status : completion ? "DONE" : null,
+    current: currentState,
     autoState: autoCompleteState(effectiveAllowedStates(task.kind, task.allowedStates)),
     lastDoneAt: completedAt,
   });
@@ -249,9 +252,12 @@ async function applyWorkoutCompletion(
       update: { status: action.status, completedAt: action.completedAt },
       create: { taskId, userId: task.userId, localDate, status: action.status, completedAt: action.completedAt },
     });
+    return isConclusive(action.status) && !isConclusive(currentState ?? "NONE") ? "DONE" : null;
   } else if (action.kind === "delete") {
     await tx.completion.deleteMany({ where: { taskId, localDate } });
+    return currentState && isConclusive(currentState) ? "NONE" : null;
   }
+  return null;
 }
 
 /**
@@ -270,7 +276,7 @@ export async function completeWorkoutAfterEdit(tx: Tx, taskId: string): Promise<
 }
 
 export type ExerciseLogResult =
-  | { ok: true; localDate: string }
+  | { ok: true; localDate: string; gameDelta?: GameDeltaDTO }
   | { ok: false; status: number; message: string };
 
 /**
@@ -351,7 +357,7 @@ export async function setExerciseLog(args: {
     }
   }
 
-  await prisma.$transaction(async (tx) => {
+  const workoutAutoState = await prisma.$transaction(async (tx) => {
     if (planChanged) {
       await tx.exercise.update({ where: { id: exerciseId }, data: patch });
     }
@@ -396,12 +402,29 @@ export async function setExerciseLog(args: {
       });
     }
 
-    await applyWorkoutCompletion(tx, task, localDate, todayD, tz, wasAllDone);
+    return await applyWorkoutCompletion(tx, task, localDate, todayD, tz, wasAllDone);
   });
+
+  let gameDelta: GameDeltaDTO | undefined;
+  if (args.done !== undefined) {
+    gameDelta = await applyExerciseGamification({
+      userId,
+      taskId,
+      taskName: task.name,
+      exerciseId,
+      exerciseName: exercise.name,
+      localDate,
+      done,
+      workoutAutoState,
+    }).catch((err) => {
+      console.error("[gamification] pós-exercício", err);
+      return undefined;
+    });
+  }
 
   // Só mutações no dia de hoje afetam alarmes presentes/futuros.
   if (localDate === todayD) {
     await syncAlarms(taskId).catch((err) => console.error("[sync] pós-exercício", err));
   }
-  return { ok: true, localDate };
+  return { ok: true, localDate, ...(gameDelta ? { gameDelta } : {}) };
 }

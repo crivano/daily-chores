@@ -25,6 +25,10 @@ model User {
   sharedWithMe       SharedAccess[]     @relation("AccessGrantee")
   accessInvites      AccessInvite[]
   exerciseChanges    ExerciseChange[]   @relation("ExerciseChangeActor")
+  mascotProfile      MascotProfile?
+  gamificationLedger GamificationLedger[]
+  userItems          UserItem[]
+  userAchievements   UserAchievement[]
 }
 
 // Vínculo de acesso compartilhado (dono dos dados → profissional/convidado).
@@ -280,5 +284,83 @@ model ShoppingItem {
   updatedAt DateTime      @updatedAt
 
   @@index([placeId])
+  @@index([userId])
+}
+
+// ---------- Gamificação & Mascote (Tamagotchi) ----------
+// Perfil do mascote e estado do jogador: HP, XP, moedas, streak, patente
+// (consistencyPoints), estágio de evolução com possível regressão
+// (stagePenalty/recoveryDays/isSick) e itens equipados.
+model MascotProfile {
+  id                String   @id @default(cuid())
+  userId            String   @unique
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  species           String   @default("cat") // "cat" | "fox" | "dragon" | "robot"
+  name              String   @default("Mochi")
+  onboarded         Boolean  @default(false)
+  xp                Int      @default(0)
+  coins             Int      @default(0)
+  hp                Int      @default(100)
+  streak            Int      @default(0)
+  bestStreak        Int      @default(0)
+  consistencyPoints Int      @default(0)
+  stagePenalty      Int      @default(0)
+  recoveryDays      Int      @default(0)
+  isSick            Boolean  @default(false)
+  lastSettledDate   String? // "YYYY-MM-DD" no fuso do usuário
+  equippedHat       String?
+  equippedAccessory String?
+  equippedBackdrop  String   @default("backdrop_morning")
+  soundEnabled      Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+// Ledger idempotente de eventos de gamificação: garante que marcar/desmarcar o
+// mesmo checkbox estorne exatamente os pontos sem farm infinito e alimenta o
+// diário do mascote.
+model GamificationLedger {
+  id               String   @id @default(cuid())
+  userId           String
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sourceKey        String
+  localDate        String
+  kind             String
+  summary          String
+  xpDelta          Int      @default(0)
+  coinsDelta       Int      @default(0)
+  hpDelta          Int      @default(0)
+  consistencyDelta Int      @default(0)
+  createdAt        DateTime @default(now())
+
+  @@unique([userId, sourceKey])
+  @@index([userId, createdAt])
+  @@index([userId, localDate])
+}
+
+// Itens comprados na loja (cosméticos equipáveis com quantity = 1 e
+// consumíveis empilháveis até o máximo do catálogo).
+model UserItem {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  itemId     String
+  quantity   Int      @default(1)
+  acquiredAt DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([userId, itemId])
+  @@index([userId])
+}
+
+// Conquistas permanentes desbloqueadas pelo usuário.
+model UserAchievement {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  achievementId String
+  unlockedAt    DateTime @default(now())
+
+  @@unique([userId, achievementId])
   @@index([userId])
 }

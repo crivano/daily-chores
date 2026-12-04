@@ -157,6 +157,7 @@ export function PersonDetailBoard({ person }: { person: PersonInfo }) {
           apiBase={`/api/people/${person.id}`}
           useCache={false}
           syncUrl={false}
+          gamified={false}
           onEmptyCta={() => setTab("plan")}
         />
       )}

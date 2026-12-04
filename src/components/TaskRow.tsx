@@ -5,13 +5,23 @@ import { useCallback, useState } from "react";
 import type { DayTaskDTO } from "@/lib/domain/day";
 import { mealSummary } from "@/lib/domain/meal";
 import { STATE_META, toggleState, type TaskState } from "@/lib/domain/states";
+import { TASK_KIND_LABELS, type TaskKind } from "@/lib/domain/taskKind";
+import { MealPlanView } from "./MealPlanView";
 import { StateIcon } from "./StateIcon";
 import { StatePicker, useLongPress } from "./StatePicker";
-import { MealPlanView } from "./MealPlanView";
 import { WorkoutExercises, type ExerciseMutation } from "./WorkoutExercises";
+
+export interface FloatingRewardBadge {
+  id: number;
+  text: string;
+  negative?: boolean;
+}
 
 interface Props {
   task: DayTaskDTO;
+  gamified?: boolean;
+  showCompletionTime?: boolean;
+  rewardBadge?: FloatingRewardBadge | null;
   /** Aplica o novo estado; false = falhou (rollback já feito pelo pai). */
   onSetState: (next: TaskState) => Promise<boolean>;
   /** Ajusta a hora de conclusão ("HH:mm" local do dia); false = falhou. */
@@ -20,34 +30,47 @@ interface Props {
   onMutateExercise?: (exerciseId: string, m: ExerciseMutation) => Promise<boolean>;
 }
 
+const KIND_PILL_CLASSES: Record<TaskKind, string> = {
+  SIMPLE: "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300",
+  WORKOUT: "bg-orange-50 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300",
+  MEAL: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300",
+  MEDICATION: "bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300",
+};
+
+const KIND_ACCENT_BAR: Record<TaskKind, string> = {
+  SIMPLE: "bg-indigo-500",
+  WORKOUT: "bg-orange-500",
+  MEAL: "bg-emerald-500",
+  MEDICATION: "bg-sky-500",
+};
+
 /**
- * Linha da lista do dia — checkbox de estado + nome + UM horário no
- * fim da linha: o previsto (pendente, índigo) ou o executado (com registro,
- * verde/cinza). A caneta à esquerda do horário abre o editor; nele, o botão de
- * relógio aplica o horário previsto como hora de conclusão. Como a caneta tem
- * largura fixa e fica sempre à esquerda, os horários ficam alinhados no fim
- * das linhas.
- *
- * Estado: toque simples alterna marcado/desmarcado (toggleState — "Feito" ou o
- * estado padrão permitido); toque longo / clique direito / tecla de menu abre o
- * StatePicker com todos os estados permitidos (humores, Cancelado, Bomba…).
+ * Linha da lista do dia — no modo gamificado o checkbox é o protagonista tátil,
+ * com cor por categoria, animação pop, badge flutuante de XP/moedas e o
+ * horário discreto como metadado secundário.
  */
-export function TaskRow({ task, onSetState, onSetTime, onMutateExercise }: Props) {
+export function TaskRow({
+  task,
+  gamified = false,
+  showCompletionTime = !gamified,
+  rewardBadge = null,
+  onSetState,
+  onSetTime,
+  onMutateExercise,
+}: Props) {
   const [error, setError] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
-  // Série de exercícios ou refeição com cardápio: tocar na linha abre/fecha o
-  // conteúdo; o ícone de estado vira um botão próprio (toggle em 1 toque,
-  // seletor no toque longo).
+  const [pop, setPop] = useState(false);
+
   const workout = task.workout;
   const mealPlan = task.mealPlan;
   const expandable = Boolean(workout || mealPlan);
   const [open, setOpen] = useState(false);
 
+  const kind: TaskKind = task.kind ?? "SIMPLE";
   const meta = STATE_META[task.state];
-  // Estados permitidos para ESTA tarefa (null = todos, inclusive caches antigos
-  // do dia sem o campo).
   const allowed = task.allowedStates ?? null;
   const next = toggleState(task.state, allowed);
   const cycleLabel =
@@ -59,8 +82,6 @@ export function TaskRow({ task, onSetState, onSetTime, onMutateExercise }: Props
   const closePicker = useCallback(() => setPicking(false), []);
   const longPress = useLongPress(openPicker);
 
-  // Com registro = qualquer Completion do dia (conclusiva ou CANCELADA): o
-  // clique já gravou um timestamp real, então o horário exibido é o executado.
   const recorded = task.completedAtLabel != null;
   const timeLabel = recorded ? task.completedAtLabel : task.timeLabel;
 
@@ -72,12 +93,16 @@ export function TaskRow({ task, onSetState, onSetTime, onMutateExercise }: Props
   async function applyState(state: TaskState) {
     if (state === task.state) return;
     setError(false);
+    if (state !== "NONE") {
+      setPop(true);
+      setTimeout(() => setPop(false), 450);
+    }
     const ok = await onSetState(state);
     if (!ok) flashError();
   }
 
   function cycle() {
-    if (longPress.consumeClick()) return; // soltar do toque longo
+    if (longPress.consumeClick()) return;
     void applyState(next);
   }
 
@@ -86,7 +111,6 @@ export function TaskRow({ task, onSetState, onSetTime, onMutateExercise }: Props
     void applyState(state);
   }
 
-  /** Tecla de menu / Shift+F10 abrem o seletor (equivalente ao toque longo). */
   function isMenuKey(e: React.KeyboardEvent) {
     return e.key === "ContextMenu" || (e.shiftKey && e.key === "F10");
   }
@@ -108,7 +132,6 @@ export function TaskRow({ task, onSetState, onSetTime, onMutateExercise }: Props
 
   const mealSubtitle = mealPlan ? mealSummary(mealPlan) : null;
   const rowAction = expandable ? () => setOpen((o) => !o) : cycle;
-  // Classes que impedem seleção de texto / callout do iOS durante a pressão.
   const noCallout = "select-none [-webkit-touch-callout:none]";
   const rowLabel = workout
     ? `${task.name}: ${workout.done} de ${workout.total} exercícios — toque para ${open ? "fechar" : "ver"} a lista`
@@ -116,8 +139,29 @@ export function TaskRow({ task, onSetState, onSetTime, onMutateExercise }: Props
       ? `${task.name}: ${mealSubtitle} — toque para ${open ? "fechar" : "ver"} o cardápio`
       : `${task.name}: ${cycleLabel}`;
 
+  const workoutPct =
+    workout && workout.total > 0 ? Math.min(100, Math.round((workout.done / workout.total) * 100)) : 0;
+
+  const cardSurface = gamified
+    ? "rounded-2xl border border-zinc-200/90 border-b-[3px] bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
+    : "rounded-2xl bg-white shadow-sm dark:bg-zinc-800";
+
   return (
-    <li className={`relative ${expandable ? "rounded-2xl bg-white shadow-sm dark:bg-zinc-800" : ""}`}>
+    <li className={`relative ${expandable ? cardSurface : ""}`}>
+      {/* Badge flutuante de recompensa (+XP / +moedas) */}
+      {rewardBadge && (
+        <span
+          key={rewardBadge.id}
+          className={`pointer-events-none absolute -top-2 left-10 z-20 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-bold shadow-md animate-float-up ${
+            rewardBadge.negative
+              ? "bg-rose-600 text-white"
+              : "bg-amber-400 text-zinc-950"
+          }`}
+        >
+          {rewardBadge.text}
+        </span>
+      )}
+
       <div
         role="button"
         tabIndex={0}
@@ -135,9 +179,9 @@ export function TaskRow({ task, onSetState, onSetTime, onMutateExercise }: Props
             rowAction();
           }
         }}
-        className={`flex min-h-16 w-full cursor-pointer items-center gap-3 rounded-2xl bg-white p-4 text-left shadow-sm transition active:scale-[0.99] dark:bg-zinc-800 ${expandable ? "" : noCallout} ${
-          task.state !== "NONE" && !open ? "opacity-50" : ""
-        } ${expandable ? "shadow-none" : ""}`}
+        className={`relative flex min-h-16 w-full cursor-pointer items-center gap-3.5 p-3.5 text-left transition active:scale-[0.99] ${
+          expandable ? "rounded-2xl" : cardSurface
+        } ${expandable ? "" : noCallout} ${task.state !== "NONE" && !open ? "opacity-65" : ""}`}
       >
         {expandable ? (
           <button
@@ -156,22 +200,53 @@ export function TaskRow({ task, onSetState, onSetTime, onMutateExercise }: Props
                 openPicker();
               }
             }}
-            className={`-m-1 rounded-xl p-1 transition active:scale-95 ${noCallout}`}
+            className={`-m-1 rounded-2xl p-1 transition active:scale-95 ${noCallout}`}
           >
-            <StateIcon state={task.state} />
+            <StateIcon
+              state={task.state}
+              kind={gamified ? kind : "SIMPLE"}
+              size={gamified ? "lg" : "sm"}
+              pop={pop}
+            />
           </button>
         ) : (
-          <StateIcon state={task.state} />
+          <StateIcon
+            state={task.state}
+            kind={gamified ? kind : "SIMPLE"}
+            size={gamified ? "lg" : "sm"}
+            pop={pop}
+          />
         )}
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className={`truncate font-medium ${meta.conclusive || task.state === "CANCELLED" ? "line-through" : ""}`}>
-            {task.name}
+
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex items-center gap-2">
+            <span
+              className={`truncate font-semibold ${
+                meta.conclusive || task.state === "CANCELLED" ? "line-through text-zinc-500 dark:text-zinc-400" : ""
+              }`}
+            >
+              {task.name}
+            </span>
+            {gamified && kind !== "SIMPLE" && (
+              <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${KIND_PILL_CLASSES[kind]}`}>
+                {TASK_KIND_LABELS[kind]}
+              </span>
+            )}
           </span>
+
           {workout && (
-            <span className="flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
-              <span className="tabular-nums">
+            <span className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+              <span className="tabular-nums font-medium">
                 {workout.done}/{workout.total} exercícios
               </span>
+              {gamified && workout.total > 0 && (
+                <span className="h-1.5 w-16 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-700">
+                  <span
+                    className={`block h-full rounded-full transition-all duration-300 ${KIND_ACCENT_BAR.WORKOUT}`}
+                    style={{ width: `${workoutPct}%` }}
+                  />
+                </span>
+              )}
               <svg
                 viewBox="0 0 24 24"
                 fill="none"
@@ -186,6 +261,7 @@ export function TaskRow({ task, onSetState, onSetTime, onMutateExercise }: Props
               </svg>
             </span>
           )}
+
           {mealSubtitle && (
             <span className="flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
               <span className="truncate">{mealSubtitle}</span>
@@ -203,9 +279,15 @@ export function TaskRow({ task, onSetState, onSetTime, onMutateExercise }: Props
               </svg>
             </span>
           )}
+
+          {gamified && timeLabel && !(showCompletionTime && editing) && (showCompletionTime || !recorded) && (
+            <span className="text-[11px] font-medium tabular-nums text-zinc-400 dark:text-zinc-500">
+              {recorded ? `Marcado às ${timeLabel}` : `Lembrete ${timeLabel}`}
+            </span>
+          )}
         </span>
 
-        {editing ? (
+        {showCompletionTime && editing ? (
           <span
             className="flex shrink-0 items-center gap-1"
             onClick={(e) => e.stopPropagation()}
@@ -257,7 +339,7 @@ export function TaskRow({ task, onSetState, onSetTime, onMutateExercise }: Props
           </span>
         ) : (
           <span className="flex shrink-0 items-center gap-1">
-            {recorded && (
+            {showCompletionTime && recorded && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -267,14 +349,14 @@ export function TaskRow({ task, onSetState, onSetTime, onMutateExercise }: Props
                 onKeyDown={(e) => e.stopPropagation()}
                 title="Ajustar hora de conclusão"
                 aria-label={`Hora de conclusão ${task.completedAtLabel}. Ajustar`}
-                className="flex h-7 w-7 items-center justify-center rounded-full text-zinc-400 transition hover:bg-zinc-100 active:scale-[0.98] dark:text-zinc-500 dark:hover:bg-zinc-700"
+                className="flex h-7 w-7 items-center justify-center rounded-full text-zinc-400 transition hover:bg-zinc-100 active:scale-[0.98] dark:text-zinc-500 dark:hover:bg-zinc-800"
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="h-3.5 w-3.5" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
                 </svg>
               </button>
             )}
-            {timeLabel && (
+            {!gamified && timeLabel && (
               <span
                 className={`rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums ${
                   !recorded
@@ -290,9 +372,15 @@ export function TaskRow({ task, onSetState, onSetTime, onMutateExercise }: Props
           </span>
         )}
       </div>
+
       {workout && open && onMutateExercise && (
         <div className="px-3 pb-3">
-          <WorkoutExercises workout={workout} onMutate={onMutateExercise} />
+          <WorkoutExercises
+            workout={workout}
+            gamified={gamified}
+            showCompletionTime={showCompletionTime}
+            onMutate={onMutateExercise}
+          />
         </div>
       )}
       {mealPlan && open && (

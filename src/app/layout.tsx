@@ -17,7 +17,7 @@ export const metadata: Metadata = {
     default: "Daily Chores",
     template: "%s · Daily Chores",
   },
-  description: "Rotinas diárias com alarmes que seguem o seu ritmo.",
+  description: "Rotinas diárias gamificadas com checkboxes e mascote companheiro.",
   manifest: "/manifest.webmanifest",
   appleWebApp: { capable: true, statusBarStyle: "default", title: "Daily Chores" },
   icons: {
@@ -30,15 +30,15 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#fafafa" },
-    { media: "(prefers-color-scheme: dark)", color: "#18181b" },
+    { media: "(prefers-color-scheme: light)", color: "#fafaf9" },
+    { media: "(prefers-color-scheme: dark)", color: "#09090b" },
   ],
 };
 
 export default function RootLayout({ children }: React.PropsWithChildren) {
   return (
     <html lang="pt-BR" className={`${geistSans.variable} ${geistMono.variable} antialiased`}>
-      <body className="min-h-dvh bg-zinc-50 text-zinc-900 dark:bg-zinc-900 dark:text-zinc-100">
+      <body className="min-h-dvh bg-stone-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
         {children}
       </body>
     </html>

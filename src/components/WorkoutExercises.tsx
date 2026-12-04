@@ -13,6 +13,8 @@ export interface ExerciseMutation {
 
 interface Props {
   workout: DayWorkoutDTO;
+  gamified?: boolean;
+  showCompletionTime?: boolean;
   /** Aplica a mudança; false = falhou (rollback já feito pelo pai). */
   onMutate: (exerciseId: string, m: ExerciseMutation) => Promise<boolean>;
 }
@@ -23,11 +25,22 @@ interface Props {
  * visível; o destino do ajuste depende do checkbox: NÃO marcado ⇒ altera o
  * plano (próximos treinos); marcado ⇒ corrige só o registro deste dia.
  */
-export function WorkoutExercises({ workout, onMutate }: Props) {
+export function WorkoutExercises({
+  workout,
+  gamified = false,
+  showCompletionTime = !gamified,
+  onMutate,
+}: Props) {
   return (
     <ul className="flex flex-col gap-1.5 px-1 pb-1 pt-2">
       {workout.exercises.map((e) => (
-        <ExerciseItem key={e.exerciseId} exercise={e} onMutate={onMutate} />
+        <ExerciseItem
+          key={e.exerciseId}
+          exercise={e}
+          gamified={gamified}
+          showCompletionTime={showCompletionTime}
+          onMutate={onMutate}
+        />
       ))}
     </ul>
   );
@@ -35,14 +48,19 @@ export function WorkoutExercises({ workout, onMutate }: Props) {
 
 function ExerciseItem({
   exercise: e,
+  gamified,
+  showCompletionTime,
   onMutate,
 }: {
   exercise: DayExerciseDTO;
+  gamified: boolean;
+  showCompletionTime: boolean;
   onMutate: Props["onMutate"];
 }) {
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [pop, setPop] = useState(false);
   const [draft, setDraft] = useState({ sets: "", reps: "", durationSec: "", load: "", loadUnit: "kg" as LoadUnit });
 
   const summary = exerciseSummary(e);
@@ -55,7 +73,12 @@ function ExerciseItem({
 
   async function toggle() {
     if (busy) return;
-    const ok = await onMutate(e.exerciseId, { done: !e.done });
+    const nextDone = !e.done;
+    if (nextDone) {
+      setPop(true);
+      setTimeout(() => setPop(false), 420);
+    }
+    const ok = await onMutate(e.exerciseId, { done: nextDone });
     if (!ok) flashError();
   }
 
@@ -92,7 +115,13 @@ function ExerciseItem({
   const small = "mb-0.5 block text-[11px] font-medium text-zinc-500 dark:text-zinc-400";
 
   return (
-    <li className="relative rounded-xl bg-zinc-50 dark:bg-zinc-900/60">
+    <li
+      className={`relative rounded-xl ${
+        gamified
+          ? "border border-zinc-200/70 bg-stone-50 dark:border-zinc-800 dark:bg-zinc-950/60"
+          : "bg-zinc-50 dark:bg-zinc-900/60"
+      }`}
+    >
       <div className="flex items-center gap-3 p-2.5">
         <button
           type="button"
@@ -100,8 +129,14 @@ function ExerciseItem({
           aria-checked={e.done}
           aria-label={`${e.name}: ${e.done ? "feito — toque para desmarcar" : "marcar como feito"}`}
           onClick={toggle}
-          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border-2 transition active:scale-95 ${
-            e.done ? "border-indigo-600 bg-indigo-600 text-white" : "border-zinc-300 dark:border-zinc-600"
+          className={`flex items-center justify-center border-2 transition active:scale-95 ${
+            gamified ? "h-8 w-8 shrink-0 rounded-xl border-b-[3px]" : "h-7 w-7 shrink-0 rounded-lg"
+          } ${pop ? "animate-check-pop" : ""} ${
+            e.done
+              ? gamified
+                ? "border-orange-500 border-b-orange-700 bg-orange-500 text-white"
+                : "border-indigo-600 bg-indigo-600 text-white"
+              : "border-zinc-300 bg-white dark:border-zinc-600 dark:bg-zinc-800"
           }`}
         >
           {e.done && (
@@ -118,7 +153,7 @@ function ExerciseItem({
           {summary && <span className="truncate text-xs tabular-nums text-zinc-600 dark:text-zinc-300">{summary}</span>}
           {extra && <span className="truncate text-xs text-zinc-500 dark:text-zinc-400">{extra}</span>}
         </span>
-        {e.doneAtLabel && (
+        {showCompletionTime && e.doneAtLabel && (
           <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
             {e.doneAtLabel}
           </span>
