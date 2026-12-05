@@ -36,7 +36,7 @@ export interface CompletionLike {
   taskId: string;
   localDate: string;
   completedAt: Date; // timestamp real do clique/registro (UTC)
-  status: string; // "DONE" | "CANCELLED" | "HAPPY" | "INDIFFERENT" | "SAD" | "BOMB"
+  status: string; // "DONE" | "HAPPY" | "SAD" | "BOMB" | "CANCELLED"
 }
 
 export type CompletionsByTask = Map<string, CompletionLike>;

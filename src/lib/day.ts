@@ -147,10 +147,7 @@ export async function getDayPayload(
     { locale: ptBR },
   );
 
-  const concluded = dueTasks.filter((t) => {
-    const c = complByTask.get(t.id);
-    return c ? isConclusive(c.status) : false;
-  }).length;
+  const concluded = dueTasks.filter((t) => isConclusive(stateOf(t.id, complByTask))).length;
   const cancelled = dueTasks.filter((t) => complByTask.get(t.id)?.status === "CANCELLED").length;
 
   let gamification: DayPayload["gamification"];

@@ -6,7 +6,7 @@
  */
 import type { DayPayload } from "./domain/day";
 
-const PREFIX = "dc:day:v2";
+const PREFIX = "dc:day:v3";
 const MAX_DATES = 30;
 
 function keyOf(userId: string): string {

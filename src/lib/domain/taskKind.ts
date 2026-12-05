@@ -34,7 +34,7 @@ export const KIND_FIXED_STATES: Record<TaskKind, TaskState[] | null> = {
   SIMPLE: null,
   MEDICATION: ["DONE", "CANCELLED"],
   WORKOUT: ["DONE", "CANCELLED"],
-  MEAL: ["DONE", "CANCELLED", "HAPPY", "INDIFFERENT", "SAD", "BOMB"],
+  MEAL: ["DONE", "HAPPY", "SAD", "BOMB", "CANCELLED"],
 };
 
 /** Estados fixos do tipo (null = configurável por tarefa). Tipo desconhecido ⇒ SIMPLE. */

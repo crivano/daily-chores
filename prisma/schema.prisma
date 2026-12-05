@@ -169,7 +169,7 @@ model Completion {
   userId      String
   localDate   String // "YYYY-MM-DD" no fuso do usuário
   completedAt DateTime // timestamp real do registro (UTC); editável pelo usuário
-  status      String   @default("DONE") // "DONE" | "CANCELLED" | "HAPPY" | "INDIFFERENT" | "SAD" | "BOMB"
+  status      String   @default("DONE") // "DONE" | "HAPPY" | "SAD" | "BOMB" | "CANCELLED"
 
   @@unique([taskId, localDate])
   @@index([userId, localDate])

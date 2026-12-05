@@ -35,7 +35,7 @@ const BASE_INSTRUCTIONS = `Daily Chores é o app de rotinas diárias do usuário
 
 Conceitos:
 - Tarefa recorrente: scheduleType "WEEKLY" (weekdays: 0=domingo … 6=sábado) ou "MONTHLY" (monthDay 1..31; meses sem o dia não ocorrem). time "HH:mm" opcional (null = tarefa sem horário fixo). Tarefas com hora disparam notificação push no horário.
-- Estados do dia: NONE (não marcado), DONE (feito), CANCELLED (cancelado — silencia mas não conta), HAPPY/INDIFFERENT/SAD (feito com humor), BOMB (falha registrada, ex.: estourou a dieta). allowedStates restringe os estados marcáveis (null/[] = todos) — só é configurável em tarefas SIMPLE. Os demais tipos têm estados FIXOS (o allowedStates enviado é ignorado): MEDICATION e WORKOUT = DONE/CANCELLED; MEAL = DONE/CANCELLED/HAPPY/INDIFFERENT/SAD/BOMB.
+- Estados do dia: NONE (não marcado), DONE (feito), HAPPY/SAD (feito com humor), BOMB (falha registrada, ex.: estourou a dieta), CANCELLED (cancelado — silencia mas não conta). allowedStates restringe os estados marcáveis (null/[] = todos) — só é configurável em tarefas SIMPLE. Os demais tipos têm estados FIXOS (o allowedStates enviado é ignorado): MEDICATION e WORKOUT = DONE/CANCELLED; MEAL = DONE/HAPPY/SAD/BOMB/CANCELLED.
 - Remédios: kind "MEDICATION" — tarefa comum (tomou = DONE, não vai tomar = CANCELLED).
 - Séries de exercícios: kind "WORKOUT" com lista de exercícios (sets, reps, durationSec, load + loadUnit kg|lb, restSec, notes). Marcar o último exercício do dia conclui a tarefa automaticamente. Ajustar valores de um exercício NÃO marcado no dia muda o plano dos próximos treinos; de um exercício marcado, corrige só o registro daquele dia (vale para qualquer data). Todas as alterações feitas nos exercícios (cadastro ou ajustes no dia) ficam registradas de forma estruturada em get_workout_history (campo changes: changeType, sets, reps, durationSec, load, loadUnit, localDate, actorUserId, actorName, source UI|MCP).
 - Refeições (cardápio): kind "MEAL" com mealPlan para consulta rápida no dia. Estrutura: options (≥ 1 variação, ex.: Jantar "Comida" e "Opção lanche"; name obrigatório quando há ≥ 2 variações), cada uma com items (food, quantity opcional, substitutions[] com food + quantity opcional) e notes opcional; além de notes gerais opcionais no mealPlan. Na tela Hoje o usuário abre o cardápio para consultar opções/substituições e marca o estado da tarefa normalmente.
@@ -51,7 +51,7 @@ Acompanhamento de outras pessoas (profissional):
 - Para consultar ou alterar refeições/treinos de uma pessoa acompanhada, passe o parâmetro opcional personId em list_tasks, get_day, get_stats, get_workout_history, create_task, update_task, delete_task, set_task_state ou log_exercise.
 - Omitir personId opera na sua própria conta. Com personId, leitura e escrita ficam restritas exclusivamente aos tipos autorizados em scopes (ex.: só MEAL e/ou só WORKOUT).`;
 
-const STATE_VALUES = ["DONE", "CANCELLED", "HAPPY", "INDIFFERENT", "SAD", "BOMB"] as const;
+const STATE_VALUES = ["DONE", "HAPPY", "SAD", "BOMB", "CANCELLED"] as const;
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
 const TIME = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, "Use HH:mm");
 

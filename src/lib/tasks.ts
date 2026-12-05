@@ -152,7 +152,7 @@ export function validateTaskInput(
         return bad(400, "\"NONE\" não é configurável — o estado \"não marcado\" é sempre possível.");
       }
       if (!isTaskState(s)) {
-        return bad(400, "allowedStates inválidos (use DONE, CANCELLED, HAPPY, INDIFFERENT, SAD ou BOMB).");
+        return bad(400, "allowedStates inválidos (use DONE, HAPPY, SAD, BOMB ou CANCELLED).");
       }
       seen.add(s);
     }

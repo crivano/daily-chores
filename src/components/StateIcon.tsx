@@ -83,15 +83,12 @@ export function StateIcon({
         </span>
       );
     case "HAPPY":
-    case "INDIFFERENT":
     case "SAD": {
-      const emoji = state === "HAPPY" ? "😊" : state === "INDIFFERENT" ? "😐" : "😟";
+      const emoji = state === "HAPPY" ? "😊" : "😟";
       const tint =
         state === "HAPPY"
           ? "border-2 border-emerald-300 border-b-[3px] bg-emerald-100 dark:border-emerald-600 dark:bg-emerald-500/20"
-          : state === "INDIFFERENT"
-            ? "border-2 border-amber-300 border-b-[3px] bg-amber-100 dark:border-amber-600 dark:bg-amber-500/20"
-            : "border-2 border-rose-300 border-b-[3px] bg-rose-100 dark:border-rose-600 dark:bg-rose-500/20";
+          : "border-2 border-rose-300 border-b-[3px] bg-rose-100 dark:border-rose-600 dark:bg-rose-500/20";
       return (
         <span aria-hidden className={`${base} ${tint} ${s.emoji} leading-none`}>
           {spark}

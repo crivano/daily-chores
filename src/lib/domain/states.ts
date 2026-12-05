@@ -6,7 +6,7 @@
  *
  * Semântica:
  * - Conclusivos (param o alarme, contam no progresso, deslocam cadeias):
- *   DONE, HAPPY, INDIFFERENT, SAD (humores concluem e registram o sentimento)
+ *   DONE, HAPPY, SAD (humores concluem e registram o sentimento)
  *   e BOMB (💣 "escapuli" — registrou a falha, ex.: estourou a dieta; a tarefa
  *   foi respondida, então o alarme para e a cadeia desloca no instante real).
  * - CANCELLED: silencia o alarme, mas não conta no progresso nem desloca
@@ -20,17 +20,16 @@
  * (AllowedStates) — a tradução banco↔domínio é normalizeAllowedStates.
  */
 
-export type TaskState = "NONE" | "DONE" | "CANCELLED" | "HAPPY" | "INDIFFERENT" | "SAD" | "BOMB";
+export type TaskState = "NONE" | "DONE" | "HAPPY" | "SAD" | "BOMB" | "CANCELLED";
 
 /** Ordem de rotação do controle (um toque avança um estado). */
 export const STATE_CYCLE: TaskState[] = [
   "NONE",
   "DONE",
-  "CANCELLED",
   "HAPPY",
-  "INDIFFERENT",
   "SAD",
   "BOMB",
+  "CANCELLED",
 ];
 
 export interface StateMeta {
@@ -43,11 +42,10 @@ export interface StateMeta {
 export const STATE_META: Record<TaskState, StateMeta> = {
   NONE: { label: "Não feito", conclusive: false },
   DONE: { label: "Feito", conclusive: true },
-  CANCELLED: { label: "Cancelado", conclusive: false },
   HAPPY: { label: "Feliz", conclusive: true },
-  INDIFFERENT: { label: "Indiferente", conclusive: true },
   SAD: { label: "Triste", conclusive: true },
   BOMB: { label: "Bomba", conclusive: true },
+  CANCELLED: { label: "Cancelado", conclusive: false },
 };
 
 /** Valores válidos de Completion.status no banco (sem "NONE"). */

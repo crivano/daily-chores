@@ -10,14 +10,14 @@ export type MarkedStatus = Exclude<TaskState, "NONE">;
 
 export interface StatusColor {
   label: string; // "Feito" (mesma fonte do resto do app)
-  glyph: string; // ✓ / 😊 / 😐 / 😟 / 💣 / ⊘
+  glyph: string; // ✓ / 😊 / 😟 / 💣 / ⊘
   hex: string; // fill dos SVGs (recharts)
   bar: string; // classe do segmento de barra CSS
   text: string; // classe de texto da legenda
 }
 
 /** Ordem canônica de exibição (conclusivos primeiro, cancelado por último). */
-export const STATUS_ORDER: MarkedStatus[] = ["DONE", "HAPPY", "INDIFFERENT", "SAD", "BOMB", "CANCELLED"];
+export const STATUS_ORDER: MarkedStatus[] = ["DONE", "HAPPY", "SAD", "BOMB", "CANCELLED"];
 
 export const STATUS_COLORS: Record<MarkedStatus, StatusColor> = {
   DONE: {
@@ -33,13 +33,6 @@ export const STATUS_COLORS: Record<MarkedStatus, StatusColor> = {
     hex: "#10b981", // emerald-500
     bar: "bg-emerald-500",
     text: "text-emerald-600 dark:text-emerald-400",
-  },
-  INDIFFERENT: {
-    label: STATE_META.INDIFFERENT.label,
-    glyph: "😐",
-    hex: "#f59e0b", // amber-500
-    bar: "bg-amber-500",
-    text: "text-amber-600 dark:text-amber-400",
   },
   SAD: {
     label: STATE_META.SAD.label,

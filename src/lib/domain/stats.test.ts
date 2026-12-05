@@ -72,19 +72,18 @@ describe("buildStatsPayload", () => {
       mark("a", "2026-09-07", "HAPPY"),
       mark("a", "2026-09-08", "CANCELLED"),
       mark("b", "2026-09-09", "SAD"),
-      mark("b", "2026-09-10", "INDIFFERENT"),
+      mark("b", "2026-09-10", "BOMB"),
     ];
     const p = buildStatsPayload(tasks, completions, WEEK.from, WEEK.to, TODAY);
     expect(p.totals).toEqual<StatusCounts>({
       DONE: 1,
       HAPPY: 1,
-      INDIFFERENT: 1,
       SAD: 1,
-      BOMB: 0,
+      BOMB: 1,
       CANCELLED: 1,
     });
     expect(p.tasks[0].counts).toMatchObject({ DONE: 1, HAPPY: 1, CANCELLED: 1 }); // "a"
-    expect(p.tasks[1].counts).toMatchObject({ SAD: 1, INDIFFERENT: 1 }); // "b"
+    expect(p.tasks[1].counts).toMatchObject({ SAD: 1, BOMB: 1 }); // "b"
     expect(p.totalDue).toBe(14); // 2 tarefas × 7 dias
     expect(p.days).toBe(7);
   });
@@ -141,11 +140,14 @@ describe("buildStatsPayload", () => {
   });
 
   it("status desconhecido no banco degrada para DONE", () => {
-    const completions = [mark("a", "2026-09-06", "WHATEVER")];
+    const completions = [
+      mark("a", "2026-09-06", "WHATEVER"),
+      mark("a", "2026-09-07", "INDIFFERENT"),
+    ];
     const p = buildStatsPayload([task("a")], completions, WEEK.from, WEEK.to, TODAY);
-    expect(p.totals.DONE).toBe(1);
+    expect(p.totals.DONE).toBe(2);
     expect(p.totals.CANCELLED).toBe(0);
-    expect(p.tasks[0].counts.DONE).toBe(1);
+    expect(p.tasks[0].counts.DONE).toBe(2);
   });
 
   it("BOMB conta como marcação conclusiva (dieta: dia com bomba fecha o dia)", () => {
@@ -203,7 +205,6 @@ describe("buildStatsPayload", () => {
     expect(p.totals).toEqual<StatusCounts>({
       DONE: 0,
       HAPPY: 0,
-      INDIFFERENT: 0,
       SAD: 0,
       BOMB: 0,
       CANCELLED: 0,
@@ -353,13 +354,12 @@ describe("mealAdherence", () => {
     const counts: StatusCounts = {
       DONE: 2,
       HAPPY: 3,
-      INDIFFERENT: 1,
       SAD: 1,
       BOMB: 2,
       CANCELLED: 1,
     };
-    expect(mealAdherenceOf(counts)).toBe(7);
-    expect(mealAdherenceRate(counts, 10)).toBeCloseTo(0.7);
+    expect(mealAdherenceOf(counts)).toBe(6);
+    expect(mealAdherenceRate(counts, 10)).toBeCloseTo(0.6);
     expect(mealAdherenceRate(counts, 0)).toBe(0);
   });
 

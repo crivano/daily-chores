@@ -15,20 +15,18 @@ import {
 
 describe("states", () => {
   it("ciclo rotaciona na ordem definida e volta ao início", () => {
-    expect(STATE_CYCLE).toEqual(["NONE", "DONE", "CANCELLED", "HAPPY", "INDIFFERENT", "SAD", "BOMB"]);
+    expect(STATE_CYCLE).toEqual(["NONE", "DONE", "HAPPY", "SAD", "BOMB", "CANCELLED"]);
     expect(nextState("NONE")).toBe("DONE");
-    expect(nextState("DONE")).toBe("CANCELLED");
-    expect(nextState("CANCELLED")).toBe("HAPPY");
-    expect(nextState("HAPPY")).toBe("INDIFFERENT");
-    expect(nextState("INDIFFERENT")).toBe("SAD");
+    expect(nextState("DONE")).toBe("HAPPY");
+    expect(nextState("HAPPY")).toBe("SAD");
     expect(nextState("SAD")).toBe("BOMB");
-    expect(nextState("BOMB")).toBe("NONE");
+    expect(nextState("BOMB")).toBe("CANCELLED");
+    expect(nextState("CANCELLED")).toBe("NONE");
   });
 
   it("humores e bomba concluem; NONE e CANCELLED não", () => {
     expect(isConclusive("DONE")).toBe(true);
     expect(isConclusive("HAPPY")).toBe(true);
-    expect(isConclusive("INDIFFERENT")).toBe(true);
     expect(isConclusive("SAD")).toBe(true);
     expect(isConclusive("BOMB")).toBe(true);
     expect(isConclusive("CANCELLED")).toBe(false);
@@ -41,8 +39,9 @@ describe("states", () => {
     expect(isConclusive("WHATEVER")).toBe(false);
   });
 
-  it("isTaskState valida os 7 estados", () => {
+  it("isTaskState valida os 6 estados", () => {
     for (const s of STATE_CYCLE) expect(isTaskState(s)).toBe(true);
+    expect(isTaskState("INDIFFERENT")).toBe(false);
     expect(isTaskState("done")).toBe(false);
     expect(isTaskState(null)).toBe(false);
     expect(isTaskState(42)).toBe(false);
@@ -96,7 +95,7 @@ describe("estados permitidos por tarefa", () => {
     expect(normalizeAllowedStates(["BOMB"])).toEqual(["BOMB"]);
     // ordem canônica independente da entrada; duplicatas somem
     expect(normalizeAllowedStates(["BOMB", "DONE", "DONE"])).toEqual(["DONE", "BOMB"]);
-    expect(normalizeAllowedStates(["SAD", "CANCELLED", "HAPPY"])).toEqual(["CANCELLED", "HAPPY", "SAD"]);
+    expect(normalizeAllowedStates(["SAD", "CANCELLED", "HAPPY"])).toEqual(["HAPPY", "SAD", "CANCELLED"]);
     // NONE e valores desconhecidos são descartados; só lixo → null
     expect(normalizeAllowedStates(["NONE"])).toBeNull();
     expect(normalizeAllowedStates(["x", 42])).toBeNull();
@@ -121,8 +120,10 @@ describe("toque simples (toggle) e seletor do toque longo", () => {
     expect(toggleState("NONE", ["CANCELLED"])).toBe("CANCELLED");
   });
 
-  it("seletor lista NONE + permitidos na ordem canônica", () => {
+  it("seletor lista NONE + permitidos na ordem canônica (cancelado por último)", () => {
     expect(selectableStates(null)).toEqual(STATE_CYCLE);
+    expect(selectableStates(null).at(-1)).toBe("CANCELLED");
     expect(selectableStates(["BOMB", "DONE"])).toEqual(["NONE", "DONE", "BOMB"]);
+    expect(selectableStates(["CANCELLED", "DONE"]).at(-1)).toBe("CANCELLED");
   });
 });
